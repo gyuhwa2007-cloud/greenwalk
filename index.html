@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#1f8a4c" />
+  <title>GreenWalk</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <button id="btn-back" class="icon-btn" aria-label="뒤로" hidden>←</button>
+    <h1>GreenWalk</h1>
+  </header>
+
+  <main>
+    <!-- 데이터 로딩 오류 등 전체 알림 -->
+    <div id="global-msg" class="notice error" hidden></div>
+
+    <!-- ① 홈: 속도 요약 + 도착지 선택 -->
+    <section id="screen-home" class="screen">
+      <div class="card">
+        <div class="label">내 걷는 속도</div>
+        <div id="speed-summary" class="speed-big">미설정</div>
+        <div id="speed-source" class="muted"></div>
+        <button id="btn-open-settings" class="btn secondary">속도 설정</button>
+      </div>
+
+      <h2>어디로 갈까요?</h2>
+      <p class="muted">버튼을 누르는 지금이 출발 시각이에요.</p>
+      <div id="destination-buttons"></div>
+    </section>
+
+    <!-- ② 설정: 걷는 속도 -->
+    <section id="screen-settings" class="screen" hidden>
+      <h2>내 걷는 속도 설정</h2>
+
+      <div class="tabs" role="tablist">
+        <button class="tab active" data-tab="gps" role="tab">GPS로 측정</button>
+        <button class="tab" data-tab="manual" role="tab">직접 입력</button>
+      </div>
+
+      <!-- (a) GPS 측정 -->
+      <div id="tab-gps" class="card">
+        <p>“측정 시작”을 누르고 평소처럼 <b>약 1분</b> 걸은 뒤 “끝”을 누르세요.
+           2~3번 측정하면 평균을 저장할 수 있어요.</p>
+        <div id="gps-live" class="gps-live" hidden>
+          <div><span class="label">경과</span> <b id="gps-time">0초</b></div>
+          <div><span class="label">거리</span> <b id="gps-dist">0 m</b></div>
+          <div><span class="label">GPS 정확도</span> <b id="gps-acc">-</b></div>
+        </div>
+        <button id="btn-gps-start" class="btn primary">측정 시작</button>
+        <button id="btn-gps-stop" class="btn danger" hidden>끝</button>
+        <div id="gps-msg" class="notice" hidden></div>
+
+        <ol id="gps-list" class="gps-list"></ol>
+        <button id="btn-gps-save" class="btn primary" disabled>평균 저장</button>
+        <button id="btn-gps-reset" class="btn secondary" hidden>측정 기록 지우기</button>
+      </div>
+
+      <!-- (b) 직접 입력 -->
+      <div id="tab-manual" class="card" hidden>
+        <label for="manual-kmh" class="label">속도 (km/h, 2~8)</label>
+        <input id="manual-kmh" type="number" inputmode="decimal" min="2" max="8" step="0.1" placeholder="예: 4.5" />
+        <p class="muted">보통 걸음은 약 4~5km/h</p>
+        <button id="btn-manual-save" class="btn primary">저장</button>
+        <div id="manual-msg" class="notice" hidden></div>
+      </div>
+    </section>
+
+    <!-- ③ 결과 -->
+    <section id="screen-result" class="screen" hidden>
+      <div class="card compact">
+        <div><span class="label">도착지</span> <b id="res-dest"></b></div>
+        <div><span class="label">출발</span> <b id="res-depart"></b> <span class="muted">(KST)</span></div>
+        <div><span class="label">내 속도</span> <b id="res-speed"></b></div>
+      </div>
+      <div id="res-warnings"></div>
+      <div id="res-routes"></div>
+      <button id="btn-recalc" class="btn primary">지금 출발로 다시 계산</button>
+    </section>
+  </main>
+
+  <footer id="data-info" class="muted small"></footer>
+
+  <script src="config.js"></script>
+  <script src="calc.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
