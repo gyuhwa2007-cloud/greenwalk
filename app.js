@@ -1,142 +1,260 @@
 /*
- * GreenWalk 화면 로직
- * - 계산은 calc.js(GreenWalkCalc), 경로 설정은 config.js(GREENWALK_CONFIG) 에 있습니다.
- * - 이 파일은 화면 전환, 속도 설정(GPS/직접 입력), 결과 그리기만 담당합니다.
+ * GreenWalk v2 화면 로직
+ * - 계산은 calc.js(GreenWalkCalc), 경로·좌표 설정은 config.js(GREENWALK_CONFIG).
+ * - 이 파일: 화면 전환, 설정(속도 2개·비밀 코드·안내 거리), 실시간 신호 요청, GPS, 지도, 결과 그리기.
+ * - 현재 위치는 메모리에만 두고 저장하지 않습니다(집 좌표를 남기지 않기 위해).
+ * - "뛰세요" 안내는 어디에도 없습니다.
  */
 (function () {
   "use strict";
 
   const C = window.GreenWalkCalc;
   const CFG = window.GREENWALK_CONFIG;
-  const SPEED_KEY = "greenwalk.speed";   // localStorage 키
-  const GPS_MAX_ACCURACY_M = 30;         // 이보다 부정확한 GPS 위치는 버림
-  const GPS_MIN_STEP_M = 5;              // 제자리 흔들림(지터)을 거리로 세지 않도록 최소 이동 간격
-  const GPS_MIN_SEC = 20;                // 너무 짧은 측정은 무효
+  const KEYS = {
+    speeds: "greenwalk.speeds",       // { normal: {mps, source, runs?}, fast: {...} }
+    oldSpeed: "greenwalk.speed",      // 1번째 버전 저장값 (평소 속도로 옮김)
+    code: "greenwalk.accessCode",
+    guideM: "greenwalk.guideStartM",
+  };
+  const GPS_MAX_ACCURACY_M = 30;   // 측정·건넘 판단에 쓰는 최소 정확도
+  const GPS_USE_ACCURACY_M = 60;   // 남은 거리 계산에 쓰는 최소 정확도
+  const GPS_STALE_MS = 30000;
+  const GPS_MIN_STEP_M = 5;
+  const GPS_MIN_SEC = 20;
   const GPS_MIN_DIST_M = 15;
-  const GPS_MAX_RUNS = 3;                // 평균에 쓰는 측정 횟수
-
-  let signalTable = null;
-  let currentDest = null;
+  const GPS_MAX_RUNS = 3;
 
   const $ = (id) => document.getElementById(id);
-
-  /** HTML 특수문자 이스케이프 (config 문자열을 안전하게 출력) */
   function esc(s) {
     return String(s).replace(/[&<>"']/g, (c) =>
       ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   }
-
   function showMsg(el, text, kind) {
     el.textContent = text;
     el.className = "notice " + (kind || "");
     el.hidden = !text;
   }
+  function setHtml(el, html) { if (el.innerHTML !== html) el.innerHTML = html; } // 깜빡임 방지
+  function setText(el, text) { if (el.textContent !== text) el.textContent = text; }
 
-  // ───────────────────────── 화면 전환 ─────────────────────────
-  function show(screen) {
-    for (const s of ["home", "settings", "result"]) {
-      $("screen-" + s).hidden = s !== screen;
+  // ───────────────────────── 설정 읽기 ─────────────────────────
+  let ROUTES = [];
+  try {
+    ROUTES = C.resolveRoutes(CFG);
+  } catch (e) {
+    showMsg($("global-msg"), e.message, "error");
+  }
+  const CW_KEYS = Object.keys(CFG.crosswalks);
+  const IDS = [...new Set(CW_KEYS.map((k) => Number(CFG.crosswalks[k].crosswalk_id)))].sort((a, b) => a - b);
+
+  // ───────────────────────── 상태 (메모리에만) ─────────────────────────
+  const S = {
+    table: null,
+    live: {},              // id → { observedAt, peds }
+    clockOffsetMs: 0,
+    api: { status: "idle", badCode: null },
+    pos: null,             // { lat, lon, acc, t } — 저장하지 않음
+    gpsError: "",
+    passed: [],            // 건넌 횡단보도 키
+    tracks: {},
+    best: { id: null, since: 0 },
+    guide: null, guideKey: "",
+    map: null, mapFitted: false, markers: {}, lines: {}, me: null, meAcc: null,
+  };
+
+  // ───────────────────────── localStorage ─────────────────────────
+  function loadSpeeds() {
+    let v = null;
+    try { v = JSON.parse(localStorage.getItem(KEYS.speeds)); } catch { v = null; }
+    if (!v) {
+      // 1번째 버전 값이 있으면 평소 속도로 옮김
+      try {
+        const old = JSON.parse(localStorage.getItem(KEYS.oldSpeed));
+        if (old && old.mps > 0) {
+          v = { normal: old };
+          localStorage.setItem(KEYS.speeds, JSON.stringify(v));
+        }
+      } catch { /* 무시 */ }
     }
-    $("btn-back").hidden = screen === "home";
-    if (screen === "home") renderSpeedSummary();
-    window.scrollTo(0, 0);
+    v = v || {};
+    return {
+      normal: v.normal && v.normal.mps > 0 ? v.normal : null,
+      fast: v.fast && v.fast.mps > 0 ? v.fast : null,
+    };
   }
-
-  // ───────────────────────── 속도 저장/불러오기 ─────────────────────────
-  /** 저장 형식: { mps, source: "gps" | "manual", runs?: [mps...], savedAt } */
-  function loadSpeed() {
-    try {
-      const v = JSON.parse(localStorage.getItem(SPEED_KEY));
-      return v && v.mps > 0 ? v : null;
-    } catch { return null; }
+  /** 속도 저장. 문제가 있으면 오류 문장을 돌려주고 저장하지 않음 */
+  function saveSpeed(target, obj) {
+    const cur = loadSpeeds();
+    const next = { ...cur, [target]: { ...obj, savedAt: new Date().toISOString() } };
+    const err = C.validateSpeeds(
+      next.normal ? C.mpsToKmh(next.normal.mps) : null,
+      next.fast ? C.mpsToKmh(next.fast.mps) : null,
+      CFG.speedLimitsKmh);
+    if (err) return err;
+    localStorage.setItem(KEYS.speeds, JSON.stringify(next));
+    return null;
   }
-  function saveSpeed(obj) {
-    localStorage.setItem(SPEED_KEY, JSON.stringify({ ...obj, savedAt: new Date().toISOString() }));
+  const loadCode = () => localStorage.getItem(KEYS.code) || "";
+  function loadGuideM() {
+    const v = Number(localStorage.getItem(KEYS.guideM));
+    return v >= 30 && v <= 300 ? v : CFG.GUIDE_START_M_DEFAULT;
   }
   function sourceText(sp) {
+    if (!sp) return "";
     if (sp.source === "gps") return `GPS 측정값 (${sp.runs ? sp.runs.length : "?"}회 평균)`;
     return "직접 입력값";
   }
-  function inRange(kmh) {
-    return kmh >= CFG.speedLimitsKmh.min && kmh <= CFG.speedLimitsKmh.max;
-  }
+  const kmhText = (sp) => (sp ? `${C.mpsToKmh(sp.mps).toFixed(1)} km/h` : "미설정");
 
-  function renderSpeedSummary() {
-    const sp = loadSpeed();
-    if (!sp) {
-      $("speed-summary").textContent = "미설정";
-      $("speed-source").textContent = "먼저 걷는 속도를 설정해 주세요.";
+  // ───────────────────────── 화면 전환 ─────────────────────────
+  function show(screen) {
+    $("screen-main").hidden = screen !== "main";
+    $("screen-settings").hidden = screen !== "settings";
+    $("btn-back").hidden = screen === "main";
+    $("btn-settings").hidden = screen !== "main";
+    if (screen === "settings") renderSettings();
+    if (screen === "main") {
+      closePanel();
+      setTimeout(() => {
+        if (!S.map) return;
+        S.map.invalidateSize();
+        if (!S.mapFitted) { fitMap(); S.mapFitted = true; }
+      }, 50);
+      tick();
+    }
+    window.scrollTo(0, 0);
+  }
+  $("btn-settings").addEventListener("click", () => show("settings"));
+  $("btn-back").addEventListener("click", () => show("main"));
+  $("btn-settings-done").addEventListener("click", () => {
+    if (!loadSpeeds().normal) {
+      showMsg($("guide-msg"), "평소 속도를 먼저 설정해 주세요.", "error");
       return;
     }
-    $("speed-summary").textContent = `${C.mpsToKmh(sp.mps).toFixed(1)} km/h`;
-    $("speed-source").textContent = `${sourceText(sp)} · ${sp.mps.toFixed(2)} m/s`;
+    show("main");
+  });
+
+  // ───────────────────────── 설정 화면 ─────────────────────────
+  function renderSettings() {
+    const sp = loadSpeeds();
+    $("settings-welcome").hidden = !!(loadCode() && sp.normal);
+    $("sp-normal").textContent = kmhText(sp.normal);
+    $("sp-normal-src").textContent = sourceText(sp.normal);
+    $("sp-fast").textContent = kmhText(sp.fast);
+    $("sp-fast-src").textContent = sp.fast ? sourceText(sp.fast) : "설정하면 ‘조금 빨리’ 안내를 해요";
+    $("code-input").value = "";
+    $("code-input").placeholder = loadCode() ? "저장됨 · 바꾸려면 새로 입력" : "비밀 코드";
+    $("guide-m").value = loadGuideM();
   }
 
-  // ───────────────────────── 설정: 탭 ─────────────────────────
-  document.querySelectorAll(".tab").forEach((tab) => {
-    tab.addEventListener("click", () => {
-      document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t === tab));
-      $("tab-gps").hidden = tab.dataset.tab !== "gps";
-      $("tab-manual").hidden = tab.dataset.tab !== "manual";
+  // 비밀 코드
+  $("btn-code-save").addEventListener("click", () => {
+    const v = $("code-input").value.trim();
+    // HTTP 헤더로 보내므로 영문·숫자·기호만
+    if (!/^[\x21-\x7E]{4,128}$/.test(v)) {
+      showMsg($("code-msg"), "4자 이상, 영문·숫자·기호만 쓸 수 있어요.", "error");
+      return;
+    }
+    localStorage.setItem(KEYS.code, v);
+    S.api.badCode = null;
+    showMsg($("code-msg"), "저장했어요. 실시간 신호를 확인하는 중…", "ok");
+    renderSettings();
+    pollSignals().then(() => {
+      if (S.api.status === "unauthorized") showMsg($("code-msg"), "비밀 코드가 맞지 않아요. 다시 확인해 주세요.", "error");
+      else if (S.api.status === "ok") showMsg($("code-msg"), "확인했어요. 실시간 신호를 받고 있어요.", "ok");
+      else showMsg($("code-msg"), "저장했어요. (지금은 실시간 서버에 연결되지 않아 예상값을 써요)", "warn");
     });
   });
 
-  // ───────────────────────── 설정: 직접 입력 ─────────────────────────
-  $("btn-manual-save").addEventListener("click", () => {
-    const kmh = parseFloat($("manual-kmh").value);
-    if (!isFinite(kmh) || !inRange(kmh)) {
-      showMsg($("manual-msg"), `${CFG.speedLimitsKmh.min}~${CFG.speedLimitsKmh.max} km/h 사이로 입력해 주세요.`, "error");
+  // 안내 시작 거리
+  $("btn-guide-save").addEventListener("click", () => {
+    const v = Math.round(Number($("guide-m").value));
+    if (!(v >= 30 && v <= 300)) {
+      showMsg($("guide-msg"), "30~300 m 사이로 입력해 주세요.", "error");
       return;
     }
-    saveSpeed({ mps: C.kmhToMps(kmh), source: "manual" });
-    showMsg($("manual-msg"), `저장했어요: ${kmh.toFixed(1)} km/h (직접 입력값)`, "ok");
-    setTimeout(() => show("home"), 700);
+    localStorage.setItem(KEYS.guideM, String(v));
+    showMsg($("guide-msg"), `저장했어요: ${v} m`, "ok");
   });
 
-  // ───────────────────────── 설정: GPS 측정 ─────────────────────────
-  const gps = {
-    watchId: null, timerId: null,
-    startTime: null, lastPoint: null, distance: 0,
-    runs: [], // 이번 설정에서 측정한 속도(m/s)
-  };
+  // ── 속도 측정 / 입력 패널 ──
+  const mp = { target: "normal", mode: "gps" };
+  const targetName = (t) => (t === "fast" ? "빠른 걸음 속도" : "평소 속도");
+
+  document.querySelectorAll("[data-measure]").forEach((b) => {
+    b.addEventListener("click", () => openPanel(b.dataset.measure, b.dataset.mode));
+  });
+
+  function openPanel(target, mode) {
+    if (gps.watchId !== null) stopGpsWatch();
+    mp.target = target;
+    mp.mode = mode;
+    gps.runs = [];
+    $("measure-panel").hidden = false;
+    $("mp-title").textContent = `${targetName(target)} · ${mode === "gps" ? "GPS로 측정" : "직접 입력"}`;
+    $("mp-fast-note").hidden = target !== "fast";
+    $("mp-gps").hidden = mode !== "gps";
+    $("mp-manual").hidden = mode !== "manual";
+    $("gps-live").hidden = true;
+    $("manual-kmh").value = "";
+    $("manual-hint").textContent = target === "fast"
+      ? "뛰지 않고 빠르게 걷는 속도예요. 평소 속도보다 커야 해요."
+      : "보통 걸음은 약 4~5km/h";
+    showMsg($("mp-msg"), "", "");
+    renderGpsList();
+    $("measure-panel").scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+  function closePanel() {
+    if (gps.watchId !== null) stopGpsWatch();
+    $("measure-panel").hidden = true;
+  }
+  $("btn-mp-close").addEventListener("click", closePanel);
+
+  function afterSaved(text) {
+    showMsg($("mp-msg"), text, "ok");
+    renderSettings();
+    setTimeout(closePanel, 900);
+  }
+
+  $("btn-manual-save").addEventListener("click", () => {
+    const kmh = parseFloat($("manual-kmh").value);
+    const lim = CFG.speedLimitsKmh;
+    if (!isFinite(kmh) || kmh < lim.min || kmh > lim.max) {
+      showMsg($("mp-msg"), `${lim.min}~${lim.max} km/h 사이로 입력해 주세요.`, "error");
+      return;
+    }
+    const err = saveSpeed(mp.target, { mps: C.kmhToMps(kmh), source: "manual" });
+    if (err) { showMsg($("mp-msg"), err, "error"); return; }
+    afterSaved(`저장했어요: ${targetName(mp.target)} ${kmh.toFixed(1)} km/h (직접 입력값)`);
+  });
+
+  // ── GPS 속도 측정 (1번째 버전과 같은 방식) ──
+  const gps = { watchId: null, timerId: null, startTime: null, lastPoint: null, distance: 0, runs: [] };
 
   function renderGpsList() {
-    const ol = $("gps-list");
-    ol.innerHTML = gps.runs
-      .map((mps, i) => `<li>${i + 1}회차: <b>${C.mpsToKmh(mps).toFixed(1)} km/h</b></li>`)
-      .join("");
+    $("gps-list").innerHTML = gps.runs
+      .map((mps, i) => `<li>${i + 1}회차: <b>${C.mpsToKmh(mps).toFixed(1)} km/h</b></li>`).join("");
     const n = gps.runs.length;
     $("btn-gps-save").disabled = n < 2;
     $("btn-gps-save").textContent = n >= 2
       ? `평균 저장 (${C.mpsToKmh(C.averageSpeed(gps.runs)).toFixed(1)} km/h)`
-      : `평균 저장 (2회 이상 측정 필요)`;
+      : "평균 저장 (2회 이상 측정 필요)";
     $("btn-gps-reset").hidden = n === 0;
     $("btn-gps-start").disabled = n >= GPS_MAX_RUNS;
-    if (n >= GPS_MAX_RUNS) $("btn-gps-start").textContent = "3회 측정 완료";
-    else $("btn-gps-start").textContent = n === 0 ? "측정 시작" : `${n + 1}회차 측정 시작`;
+    $("btn-gps-start").textContent = n >= GPS_MAX_RUNS ? "3회 측정 완료"
+      : n === 0 ? "측정 시작" : `${n + 1}회차 측정 시작`;
   }
 
-  function onGpsPosition(pos) {
+  function onMeasurePosition(pos) {
     const { latitude, longitude, accuracy } = pos.coords;
     $("gps-acc").textContent = `±${Math.round(accuracy)} m`;
-    if (accuracy > GPS_MAX_ACCURACY_M) return; // 부정확한 위치는 무시
-
+    if (accuracy > GPS_MAX_ACCURACY_M) return;
     const p = { lat: latitude, lon: longitude, t: pos.timestamp };
-    if (!gps.lastPoint) {
-      // 정확한 첫 위치를 잡은 순간부터 시간을 잽니다.
-      gps.lastPoint = p;
-      gps.startTime = p.t;
-      return;
-    }
+    if (!gps.lastPoint) { gps.lastPoint = p; gps.startTime = Date.now(); return; }
     const step = C.haversineMeters(gps.lastPoint.lat, gps.lastPoint.lon, p.lat, p.lon);
-    if (step >= GPS_MIN_STEP_M) {
-      gps.distance += step;
-      gps.lastPoint = p;
-    }
-    gps.lastTime = p.t;
+    if (step >= GPS_MIN_STEP_M) { gps.distance += step; gps.lastPoint = p; }
   }
-
-  function tickGps() {
+  function tickMeasure() {
     const sec = gps.startTime ? (Date.now() - gps.startTime) / 1000 : 0;
     $("gps-time").textContent = gps.startTime ? C.formatDuration(sec) : "위치 찾는 중";
     $("gps-dist").textContent = `${Math.round(gps.distance)} m`;
@@ -144,26 +262,25 @@
 
   $("btn-gps-start").addEventListener("click", () => {
     if (!("geolocation" in navigator)) {
-      showMsg($("gps-msg"), "이 브라우저는 GPS를 지원하지 않아요. 직접 입력을 이용해 주세요.", "error");
+      showMsg($("mp-msg"), "이 브라우저는 GPS를 지원하지 않아요. 직접 입력을 이용해 주세요.", "error");
       return;
     }
     if (!window.isSecureContext) {
-      showMsg($("gps-msg"), "GPS는 https 주소에서만 동작해요.", "error");
+      showMsg($("mp-msg"), "GPS는 https 주소에서만 동작해요.", "error");
       return;
     }
-    Object.assign(gps, { startTime: null, lastPoint: null, lastTime: null, distance: 0 });
-    showMsg($("gps-msg"), "", "");
+    Object.assign(gps, { startTime: null, lastPoint: null, distance: 0 });
+    showMsg($("mp-msg"), mp.target === "fast" ? "뛰지 말고 빠르게 걸어 주세요." : "평소처럼 걸어 주세요.", "warn");
     $("gps-live").hidden = false;
     $("btn-gps-start").hidden = true;
     $("btn-gps-stop").hidden = false;
-    tickGps();
-
-    gps.watchId = navigator.geolocation.watchPosition(onGpsPosition, (err) => {
+    tickMeasure();
+    gps.watchId = navigator.geolocation.watchPosition(onMeasurePosition, (err) => {
       stopGpsWatch();
       const why = err.code === 1 ? "위치 권한이 거부되었어요." : "위치를 가져오지 못했어요.";
-      showMsg($("gps-msg"), `${why} 직접 입력을 이용하거나 다시 시도해 주세요.`, "error");
+      showMsg($("mp-msg"), `${why} 직접 입력을 이용하거나 다시 시도해 주세요.`, "error");
     }, { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
-    gps.timerId = setInterval(tickGps, 1000);
+    gps.timerId = setInterval(tickMeasure, 1000);
   });
 
   function stopGpsWatch() {
@@ -176,166 +293,457 @@
 
   $("btn-gps-stop").addEventListener("click", () => {
     stopGpsWatch();
-    // 마지막으로 이동이 인정된 시각이 아니라 "끝"을 누른 시각까지를 걸은 시간으로 봅니다.
     const sec = gps.startTime ? (Date.now() - gps.startTime) / 1000 : 0;
     if (sec < GPS_MIN_SEC || gps.distance < GPS_MIN_DIST_M) {
-      showMsg($("gps-msg"),
+      showMsg($("mp-msg"),
         `측정이 너무 짧거나 위치가 잘 안 잡혔어요 (${C.formatDuration(sec)}, ${Math.round(gps.distance)} m). 약 1분 걸어 주세요.`,
         "error");
       return;
     }
     const mps = gps.distance / sec;
     const kmh = C.mpsToKmh(mps);
-    if (!inRange(kmh)) {
-      showMsg($("gps-msg"),
-        `측정값 ${kmh.toFixed(1)} km/h 는 허용 범위(${CFG.speedLimitsKmh.min}~${CFG.speedLimitsKmh.max})를 벗어나 버렸어요. 다시 측정해 주세요.`,
-        "error");
+    const lim = CFG.speedLimitsKmh;
+    if (kmh < lim.min || kmh > lim.max) {
+      showMsg($("mp-msg"),
+        `측정값 ${kmh.toFixed(1)} km/h 는 허용 범위(${lim.min}~${lim.max})를 벗어났어요. 다시 측정해 주세요.`, "error");
       return;
     }
     gps.runs.push(mps);
-    showMsg($("gps-msg"), `${gps.runs.length}회차: ${Math.round(gps.distance)} m / ${C.formatDuration(sec)} = ${kmh.toFixed(1)} km/h`, "ok");
+    showMsg($("mp-msg"), `${gps.runs.length}회차: ${Math.round(gps.distance)} m / ${C.formatDuration(sec)} = ${kmh.toFixed(1)} km/h`, "ok");
     renderGpsList();
   });
 
   $("btn-gps-save").addEventListener("click", () => {
     if (gps.runs.length < 2) return;
     const avg = C.averageSpeed(gps.runs);
-    saveSpeed({ mps: avg, source: "gps", runs: gps.runs.slice() });
-    showMsg($("gps-msg"), `저장했어요: ${C.mpsToKmh(avg).toFixed(1)} km/h (GPS 측정값)`, "ok");
+    const err = saveSpeed(mp.target, { mps: avg, source: "gps", runs: gps.runs.slice() });
+    if (err) { showMsg($("mp-msg"), err, "error"); return; }
     gps.runs = [];
     renderGpsList();
-    setTimeout(() => show("home"), 700);
+    afterSaved(`저장했어요: ${targetName(mp.target)} ${C.mpsToKmh(avg).toFixed(1)} km/h (GPS 측정값)`);
   });
-
   $("btn-gps-reset").addEventListener("click", () => {
     gps.runs = [];
-    showMsg($("gps-msg"), "", "");
+    showMsg($("mp-msg"), "", "");
     renderGpsList();
   });
 
-  // ───────────────────────── 도착지 버튼 ─────────────────────────
-  function renderDestinations() {
-    const box = $("destination-buttons");
-    box.innerHTML = "";
-    for (const dest of CFG.destinations) {
-      const b = document.createElement("button");
-      b.className = "btn primary dest";
-      b.textContent = dest.label;
-      b.addEventListener("click", () => startTrip(dest));
-      box.appendChild(b);
+  // ───────────────────────── 실시간 신호 (5초마다) ─────────────────────────
+  async function pollSignals() {
+    const code = loadCode();
+    if (!code) { S.api.status = "nocode"; return; }
+    if (S.api.status === "unauthorized" && S.api.badCode === code) return; // 틀린 코드로 계속 요청하지 않음
+    const t0 = Date.now();
+    try {
+      const res = await fetch(`${CFG.signalApiUrl}?ids=${IDS.join(",")}`, {
+        headers: { "X-Access-Code": code }, cache: "no-store",
+      });
+      const t1 = Date.now();
+      if (res.status === 401) { S.api.status = "unauthorized"; S.api.badCode = code; return; }
+      if (!res.ok) { S.api.status = "error"; return; }
+      const body = await res.json();
+      // 휴대폰 시계가 크게(3초 이상) 틀렸을 때만 서버 시각에 맞춤
+      if (Number.isFinite(body.serverNow)) {
+        const age = Number(res.headers.get("Age")) || 0;
+        const off = body.serverNow + age * 1000 - (t0 + t1) / 2;
+        S.clockOffsetMs = Math.abs(off) > 3000 ? off : 0;
+      }
+      for (const s of body.signals || []) {
+        if (s && !s.error && s.peds) S.live[s.id] = { observedAt: s.observedAt, peds: s.peds };
+      }
+      S.api.status = "ok";
+    } catch {
+      S.api.status = "error";
     }
   }
 
-  function startTrip(dest) {
-    if (!loadSpeed()) {
-      alert("먼저 걷는 속도를 설정해 주세요.");
-      show("settings");
-      return;
+  /** 지금 쓸 수 있는(15초 이내) 실시간 값 → 계산용 { "id:DIR": {sod, state, remaining} } */
+  function currentLive(nowMs, nowSod) {
+    const byKey = {};
+    const unknownKeys = new Set();
+    for (const [id, v] of Object.entries(S.live)) {
+      if (!v.observedAt) continue;
+      const age = Math.max(0, (nowMs - v.observedAt) / 1000);
+      if (age > CFG.LIVE_MAX_AGE_SEC) continue;
+      for (const [dir, p] of Object.entries(v.peds)) {
+        const k = C.liveKey(id, dir);
+        if ((p.state === "green" || p.state === "red") && p.remainingSec != null) {
+          byKey[k] = { sod: nowSod - age, state: p.state, remaining: p.remainingSec };
+        } else {
+          unknownKeys.add(k);
+        }
+      }
     }
-    if (!signalTable) {
-      showMsg($("global-msg"), "신호표를 아직 불러오지 못했어요.", "error");
-      return;
-    }
-    currentDest = dest;
-    renderResult(dest, C.kstSecondsOfDay(new Date())); // 누르는 순간 = 출발 시각
-    show("result");
+    return { byKey, unknownKeys };
   }
 
-  $("btn-recalc").addEventListener("click", () => {
-    if (currentDest) renderResult(currentDest, C.kstSecondsOfDay(new Date()));
+  // ───────────────────────── GPS (걷는 중) ─────────────────────────
+  function startPositionWatch() {
+    if (!("geolocation" in navigator)) { S.gpsError = "이 브라우저는 GPS를 지원하지 않아요."; return; }
+    if (!window.isSecureContext) { S.gpsError = "GPS는 https 주소에서만 동작해요."; return; }
+    navigator.geolocation.watchPosition(onPosition, (err) => {
+      S.gpsError = err.code === 1 ? "위치 권한이 꺼져 있어요. 설정 거리로 계산해요." : "위치를 찾는 중이에요.";
+    }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
+  }
+
+  function onPosition(p) {
+    const { latitude: lat, longitude: lon, accuracy: acc } = p.coords;
+    S.pos = { lat, lon, acc, t: Date.now() };
+    S.gpsError = "";
+    drawMe(lat, lon, acc);
+    if (acc > GPS_MAX_ACCURACY_M) return;
+    // 횡단보도를 건넜는지 확인 (아직 유효한 경로의 "다음 횡단보도"일 때만 인정)
+    const nextKeys = new Set();
+    for (const r of ROUTES) {
+      const rem = C.remainingRoute(r, S.passed, null, CFG.church);
+      if (!rem.invalid && rem.next) nextKeys.add(rem.next.key);
+    }
+    for (const key of CW_KEYS) {
+      const cw = CFG.crosswalks[key];
+      const t = C.updateCrossingTrack(S.tracks[key] || {}, cw, S.pos);
+      S.tracks[key] = t;
+      if (t.crossed && nextKeys.has(key) && !S.passed.includes(key)) {
+        S.passed.push(key);
+        S.guide = null;
+      }
+    }
+  }
+  function usablePos() {
+    const p = S.pos;
+    return p && p.acc <= GPS_USE_ACCURACY_M && Date.now() - p.t < GPS_STALE_MS ? p : null;
+  }
+
+  $("btn-reset-progress").addEventListener("click", () => {
+    S.passed = [];
+    S.tracks = {};
+    S.guide = null;
+    S.best = { id: null, since: 0 };
+    tick();
   });
 
-  // ───────────────────────── 결과 그리기 ─────────────────────────
-  function renderResult(dest, departSod) {
-    const sp = loadSpeed();
-    const results = C.computeAllRoutes(dest.routes, signalTable, sp.mps, departSod);
-
-    $("res-dest").textContent = dest.label;
-    $("res-depart").textContent = C.formatClock(departSod);
-    $("res-speed").textContent = `${C.mpsToKmh(sp.mps).toFixed(1)} km/h (${sourceText(sp)})`;
-
-    // 경고 모음
-    const warns = [];
-    if (CFG.DISTANCES_ARE_EXAMPLES) {
-      warns.push("⚠ config.js 의 거리가 아직 <b>예시 값</b>이에요. 실제 거리를 입력해야 정확해요.");
+  // ───────────────────────── 지도 (Leaflet + OSM) ─────────────────────────
+  function initMap() {
+    if (typeof L === "undefined") {
+      $("map").innerHTML = '<p class="notice warn" style="margin:12px">지도를 불러오지 못했어요. 계산과 안내는 그대로 동작해요.</p>';
+      return;
     }
+    const map = L.map("map", { zoomControl: true, attributionControl: true })
+      .setView([CFG.crosswalks.gangseoNorth.lat, CFG.crosswalks.gangseoNorth.lon], 17); // 처음 보기 (나중에 fitMap)
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+    }).addTo(map);
+    S.map = map;
+
+    for (const r of ROUTES) {
+      S.lines[r.id] = L.polyline([], { color: "#1d4ed8", weight: 3, opacity: 0.25 }).addTo(map);
+    }
+    for (const key of CW_KEYS) {
+      const cw = CFG.crosswalks[key];
+      L.circleMarker([cw.lat, cw.lon], { radius: 4, color: "#111", weight: 2, fillColor: "#fff", fillOpacity: 1 })
+        .addTo(map);
+      S.markers[key] = { marker: L.marker([cw.lat, cw.lon], { keyboard: false }).addTo(map), html: "" };
+    }
+    const ch = CFG.church;
+    L.marker([ch.lat, ch.lon], {
+      icon: L.divIcon({ className: "church-icon", html: "⛪", iconSize: [30, 30], iconAnchor: [15, 15] }),
+      title: ch.label,
+    }).addTo(map);
+  }
+
+  /** 현재 위치 파란 점 (첫 위치가 잡힐 때 만듦) */
+  function drawMe(lat, lon, acc) {
+    if (!S.map) return;
+    if (!S.me) {
+      S.meAcc = L.circle([lat, lon], { radius: acc, color: "#2563eb", weight: 1, fillOpacity: 0.1 }).addTo(S.map);
+      S.me = L.circleMarker([lat, lon], { radius: 9, color: "#fff", weight: 3, fillColor: "#2563eb", fillOpacity: 1 }).addTo(S.map);
+      return;
+    }
+    S.me.setLatLng([lat, lon]);
+    S.meAcc.setLatLng([lat, lon]).setRadius(acc);
+  }
+  function fitMap() {
+    const pts = CW_KEYS.map((k) => [CFG.crosswalks[k].lat, CFG.crosswalks[k].lon]);
+    pts.push([CFG.church.lat, CFG.church.lon]);
+    S.map.fitBounds(pts, { padding: [36, 36] });
+  }
+
+  /** 신호 표시를 점의 어느 쪽에 붙일지 (겹침 방지) */
+  function iconAnchor(side) {
+    const w = 56, h = 44, gap = 8;
+    switch (side) {
+      case "n": return [w / 2, h + gap];
+      case "s": return [w / 2, -gap];
+      case "w": return [w + gap, h / 2];
+      default: return [-gap, h / 2]; // "e"
+    }
+  }
+
+  /** 횡단보도 하나의 지금 신호: 색, 남은 초, 실시간/예상 */
+  function signalNow(key, nowSod, live) {
+    const cw = CFG.crosswalks[key];
+    const lk = C.liveKey(cw.crosswalk_id, cw.direction);
+    const lv = live.byKey[lk] || null;
+    if (!lv && live.unknownKeys.has(lk)) return { tone: "gray", sec: "—", src: "실시간" };
+    const model = S.table ? C.makeSignalModel(S.table, cw.crosswalk_id, cw.direction, lv) : null;
+    const st = model ? model.stateAt(nowSod) : null;
+    if (!st) return { tone: "gray", sec: "?", src: "정보 없음" };
+    const sec = st.isGreen ? st.remaining : st.nextGreenStart - nowSod;
+    return {
+      tone: st.isGreen ? "green" : "red",
+      sec: Math.max(0, Math.ceil(sec - 1e-6)),
+      src: st.source === "live" ? "실시간" : "예상",
+    };
+  }
+
+  function updateMarkers(nowSod, live, routeKeys) {
+    if (!S.map) return;
+    for (const key of CW_KEYS) {
+      const s = signalNow(key, nowSod, live);
+      const on = routeKeys.has(key) ? " on-route" : "";
+      const html = `<div class="sig ${s.tone}${on}"><span class="sec">${s.sec}</span><span class="src">${s.src}</span></div>`;
+      const m = S.markers[key];
+      if (m.html !== html) {
+        m.html = html;
+        m.marker.setIcon(L.divIcon({
+          className: "sig-icon", html, iconSize: [56, 44],
+          iconAnchor: iconAnchor(CFG.crosswalks[key].labelSide),
+        }));
+      }
+    }
+  }
+
+  function updateLines(results, bestId) {
+    if (!S.map) return;
+    const p = usablePos();
+    for (const r of ROUTES) {
+      const res = results.find((x) => x.route.id === r.id);
+      const pts = [];
+      if (p) pts.push([p.lat, p.lon]);
+      const segs = res && res.ok ? res.route.segments : r.segments;
+      for (const s of segs) if (s.type === "crosswalk") pts.push([s.lat, s.lon]);
+      pts.push([CFG.church.lat, CFG.church.lon]);
+      const isBest = r.id === bestId;
+      const line = S.lines[r.id];
+      line.setLatLngs(res && res.invalid ? [] : pts);
+      line.setStyle(isBest ? { weight: 8, opacity: 0.85 } : { weight: 3, opacity: 0.25 });
+      if (isBest) line.bringToFront();
+    }
+  }
+
+  // ───────────────────────── 계산 + 그리기 (1초마다) ─────────────────────────
+  function computeAll(nowSod, live, sp) {
+    const pos = usablePos();
+    const opts = { marginSec: CFG.SAFETY_MARGIN_SEC, live: live.byKey };
+    return C.sortResults(ROUTES.map((route) => {
+      const rem = C.remainingRoute(route, S.passed, pos, CFG.church, CFG.GPS_DISTANCE_FACTOR);
+      if (rem.invalid) {
+        return { route, ok: false, invalid: true, error: "이미 다른 횡단보도를 건너서 이 경로는 쓸 수 없어요." };
+      }
+      const r = C.computeRoute(rem.route, S.table, sp.normal.mps, nowSod, opts);
+      r.rem = rem;
+      return r;
+    }));
+  }
+
+  /** 추천 경로 고르기 — 너무 자주 바뀌지 않게, 5초 넘게 빨라지고 8초 지났을 때만 바꿈 */
+  function pickBest(results, nowMs) {
+    const ok = results.filter((r) => r.ok);
+    if (!ok.length) return null;
+    const top = ok[0];
+    const cur = ok.find((r) => r.route.id === S.best.id);
+    if (!cur || (top !== cur && top.arriveSod < cur.arriveSod - 5 && nowMs - S.best.since >= CFG.GUIDE_HOLD_MS)) {
+      if (!cur || S.best.id !== top.route.id) S.best = { id: top.route.id, since: nowMs };
+      return top;
+    }
+    return cur;
+  }
+
+  /** 지금 해야 할 안내 (빨리 / 천천히 / 그대로) */
+  function guidanceFor(best, nowSod, live, sp) {
+    const rem = best.rem;
+    const next = best.steps.find((s) => s.type === "crosswalk");
+    const D = rem.distanceToNext;
+    if (!next) {
+      return { kind: "done", tone: "gray", text: "평소처럼 걸어가세요",
+        sub: D != null ? `교회까지 약 ${Math.round(D)} m` : "남은 횡단보도가 없어요" };
+    }
+    if (D == null) {
+      return { kind: "nogps", tone: "gray", text: "평소 속도로 출발하세요",
+        sub: S.gpsError || "GPS 위치가 잡히면 걷는 동안 ‘빨리 / 천천히’를 알려 드려요." };
+    }
+    const guideM = loadGuideM();
+    if (D > guideM) {
+      return { kind: "far", tone: "gray", text: "평소처럼 걸어가세요",
+        sub: `${next.short}까지 약 ${Math.round(D)} m · ${guideM} m 안에서 신호 안내 시작` };
+    }
+    const model = C.makeSignalModel(S.table, next.crosswalkId, next.direction,
+      live.byKey[C.liveKey(next.crosswalkId, next.direction)] || null);
+    if (!model) return { kind: "unknown", tone: "gray", text: "평소대로 가세요", sub: "이 횡단보도 신호 정보가 없어요" };
+    const g = C.speedGuidance({
+      model, nowSod, distance_m: D, length_m: next.length,
+      normalMps: sp.normal.mps, fastMps: sp.fast ? sp.fast.mps : null,
+      marginSec: CFG.SAFETY_MARGIN_SEC,
+    });
+    g.sub = `${next.short}까지 약 ${Math.round(D)} m`;
+    if (!sp.fast && g.kind !== "keep") g.sub += " · 빠른 걸음 속도를 설정하면 ‘조금 빨리’ 안내도 해요";
+    return g;
+  }
+
+  function tick() {
+    if (!S.table || $("screen-main").hidden) return;
+    const nowMs = Date.now() + S.clockOffsetMs;
+    const nowSod = C.kstSecondsOfDay(new Date(nowMs));
+    const live = currentLive(nowMs, nowSod);
+    const liveCount = Object.keys(live.byKey).length;
+
+    const badge = $("live-badge");
+    setText(badge, liveCount ? "실시간" : "예상");
+    badge.className = "live-badge " + (liveCount ? "green" : "gray");
+
+    const sp = loadSpeeds();
+    if (!sp.normal) {
+      updateMarkers(nowSod, live, new Set());
+      setText($("rc-headline"), "평소 속도를 먼저 설정해 주세요 (오른쪽 위 ⚙)");
+      setText($("rc-guide"), "");
+      return;
+    }
+
+    const results = computeAll(nowSod, live, sp);
+    const best = pickBest(results, nowMs);
+    const routeKeys = new Set(best ? best.steps.filter((s) => s.type === "crosswalk").map((s) => s.key) : []);
+    updateMarkers(nowSod, live, routeKeys);
+    updateLines(results, best ? best.route.id : null);
+    renderCard(best, results, nowSod, nowMs, live, sp);
+    renderWarnings(results);
+    renderDetails(results, best);
+  }
+
+  function renderCard(best, results, nowSod, nowMs, live, sp) {
+    const card = $("result-card");
+    if (!best) {
+      card.className = "result-card gray";
+      setHtml($("rc-headline"), "계산할 수 있는 경로가 없어요");
+      setText($("rc-guide"), "");
+      setText($("rc-guide-sub"), "아래 ‘다른 경로와 세부 시간’에서 이유를 확인하세요.");
+      setText($("rc-order"), "");
+      return;
+    }
+    const next = best.steps.find((s) => s.type === "crosswalk");
+    const gKey = best.route.id + ":" + (next ? next.key : "end");
+    if (gKey !== S.guideKey) { S.guide = null; S.guideKey = gKey; }
+    S.guide = C.stabilizeGuidance(S.guide, guidanceFor(best, nowSod, live, sp), nowMs,
+      { holdMs: CFG.GUIDE_HOLD_MS });
+    const g = S.guide.shown;
+
+    card.className = "result-card " + g.tone;
+    setHtml($("rc-headline"),
+      `지금 출발 → <b>${esc(best.route.name)}</b> · <span class="arrive">${C.formatHM(best.arriveSod)} 도착</span>`);
+    setText($("rc-guide"), g.text);
+    setText($("rc-guide-sub"), g.sub || "");
+
+    // 건너는 순서 (우장산역 사거리는 순서 비교 문장)
+    const oc = CFG.orderCompare;
+    const cmp = oc ? C.compareOrders(results, oc.routes) : null;
+    let order = C.orderSentence(best);
+    if (cmp && oc.routes.includes(best.route.id) && cmp.faster.route.id === best.route.id) {
+      order = C.orderCompareSentence(cmp, oc.place);
+    }
+    setText($("rc-order"), order);
+
+    const n = best.steps.filter((s) => s.type === "crosswalk");
+    const liveN = n.filter((s) => s.source === "live").length;
+    const pos = usablePos();
+    setText($("rc-status"),
+      `총 ${C.formatDuration(best.totalSec)} · 신호 대기 ${C.formatDuration(best.totalWait)} · ` +
+      `신호 ${liveN ? `실시간 ${liveN}곳` : ""}${liveN && n.length - liveN ? " / " : ""}${n.length - liveN ? `예상 ${n.length - liveN}곳` : ""}` +
+      ` · ${pos ? `GPS ±${Math.round(pos.acc)} m` : "GPS 없음"}`);
+  }
+
+  function renderWarnings(results) {
+    const w = [];
+    if (CFG.DISTANCES_ARE_EXAMPLES) w.push(["warn", "config.js 의 거리·좌표가 아직 <b>예시 값</b>이에요. 실제 값을 넣어야 정확해요."]);
+    const st = S.api.status;
+    if (st === "nocode") w.push(["warn", "비밀 코드가 없어 <b>예상</b> 신호만 써요. 오른쪽 위 ⚙ 에서 입력하세요."]);
+    if (st === "unauthorized") w.push(["error", "비밀 코드가 맞지 않아요. 오른쪽 위 ⚙ 에서 바꿔 주세요. (지금은 예상 신호)"]);
+    if (st === "error") w.push(["warn", "실시간 신호를 받지 못했어요. <b>예상</b> 신호(신호표)로 계산해요."]);
     if (results.some((r) => r.ok && r.estimated)) {
-      warns.push("⚠ 일부 횡단보도는 이 시간대 기록이 없어 가까운 시간대 값을 썼어요 (<b>신호 데이터 추정</b>).");
+      w.push(["warn", "일부 횡단보도는 이 시간대 기록이 없어 가까운 시간대 값을 썼어요 (<b>신호 데이터 추정</b>)."]);
     }
-    $("res-warnings").innerHTML = warns.map((w) => `<div class="notice warn">${w}</div>`).join("");
+    if (S.passed.length) {
+      const names = S.passed.map((k) => esc(CFG.crosswalks[k].short)).join(", ");
+      w.push(["ok", `건넌 횡단보도: ${names}`]);
+    }
+    setHtml($("warnings"), w.map(([k, t]) => `<div class="notice ${k}">${t}</div>`).join(""));
+  }
 
-    const bestIdx = results.findIndex((r) => r.ok);
-    $("res-routes").innerHTML = results.map((r, i) => routeCard(r, i === bestIdx)).join("");
+  function renderDetails(results, best) {
+    const oc = CFG.orderCompare;
+    const cmp = oc ? C.compareOrders(results, oc.routes) : null;
+    setText($("order-compare"), cmp ? C.orderCompareSentence(cmp, oc.place) : "");
+    setHtml($("routes"), results.map((r) => routeCard(r, best && r.route.id === best.route.id)).join(""));
   }
 
   function routeCard(r, isBest) {
     if (!r.ok) {
-      return `<div class="card route failed">
-        <h3>${esc(r.route.name)}</h3>
-        <div class="notice error">계산할 수 없어요: ${esc(r.error)}</div>
-      </div>`;
+      return `<div class="route failed"><h3>${esc(r.route.name)}</h3>
+        <div class="notice ${r.invalid ? "plain" : "error"}">${r.invalid ? "" : "계산할 수 없어요: "}${esc(r.error)}</div></div>`;
     }
-    const crosswalks = r.steps.filter((s) => s.type === "crosswalk").map((s) => esc(s.label)).join(", ");
-    const steps = r.steps.map(stepItem).join("");
-    return `<div class="card route ${isBest ? "best" : ""}">
-      ${isBest ? `<span class="badge-best">가장 빨리 도착</span>` : ""}
-      <h3>${esc(r.route.name)} ${r.estimated ? `<span class="tag est">신호 데이터 추정</span>` : ""}</h3>
-      <div class="muted small">건너는 횡단보도: ${crosswalks || "없음"}</div>
+    const cws = r.steps.filter((s) => s.type === "crosswalk").map((s) => esc(s.short)).join(" → ");
+    return `<div class="route ${isBest ? "best" : ""}">
+      ${isBest ? '<span class="badge-best">추천</span>' : ""}
+      <h3>${esc(r.route.name)} <span class="muted small">${cws || "남은 횡단보도 없음"}</span></h3>
       <div class="arrive">${C.formatClock(r.arriveSod)} 도착</div>
-      <div class="total">총 ${C.formatDuration(r.totalSec)} · 신호 대기 ${C.formatDuration(r.totalWait)}</div>
-      <ul class="steps">${steps}</ul>
+      <div class="muted">총 ${C.formatDuration(r.totalSec)} · 신호 대기 ${C.formatDuration(r.totalWait)}</div>
+      <ul class="steps">${r.steps.map(stepItem).join("")}</ul>
     </div>`;
   }
 
   function stepItem(s) {
     if (s.type === "walk") {
-      return `<li class="walk">🚶 ${esc(s.label)} · ${Math.round(s.distance)} m · ${C.formatDuration(s.duration)}</li>`;
+      return `<li class="walk">🚶 ${esc(s.label)} · ${Math.round(s.distance)} m${s.fromGps ? " (GPS)" : ""} · ${C.formatDuration(s.duration)}</li>`;
     }
-    // 도착 시 신호 상태 설명 (절대 "뛰어"라고 하지 않음)
     let state;
-    if (s.arrivalState.isGreen && !s.missedShortGreen) {
-      state = `<span class="tag green">초록불 · 바로 건넘</span>`;
-    } else if (s.missedShortGreen) {
-      state = `<span class="tag red">초록불 ${Math.floor(s.arrivalState.remaining)}초 남음 · 부족해서 다음 신호</span>`;
-    } else {
-      state = `<span class="tag red">빨간불</span>`;
-    }
-    const waitCls = s.wait < 0.5 ? "wait-0" : "wait-pos";
+    if (s.arrivalState.isGreen && !s.missedShortGreen) state = '<span class="tag green">초록불 · 바로 건넘</span>';
+    else if (s.missedShortGreen) state = `<span class="tag red">초록 ${Math.floor(s.arrivalState.remaining)}초 남음 · 다음 신호</span>`;
+    else state = '<span class="tag red">빨간불</span>';
+    const src = s.source === "live" ? '<span class="tag live">실시간</span>' : '<span class="tag est">예상</span>';
     return `<li>
-      <div class="xw-name">🚦 ${esc(s.label)} <span class="muted small">(${esc(s.crosswalkId)} ${esc(s.direction)})</span>
-        ${s.estimated ? `<span class="tag est">신호 데이터 추정</span>` : ""}</div>
+      <div class="xw-name">🚦 ${esc(s.label)} ${src}${s.estimated ? '<span class="tag est">신호 데이터 추정</span>' : ""}
+        <span class="muted small">(${esc(s.crosswalkId)} ${esc(s.direction)})</span></div>
       <div class="kv"><span>도착 예상</span><b>${C.formatClock(s.arrive)}</b></div>
       <div class="kv"><span>도착 시 신호</span>${state}</div>
-      <div class="kv"><span>신호 대기</span><span class="${waitCls}">${C.formatDuration(s.wait)}</span></div>
+      <div class="kv"><span>신호 대기</span><span class="${s.wait < 0.5 ? "wait-0" : "wait-pos"}">${C.formatDuration(s.wait)}</span></div>
       <div class="kv"><span>건너기 시작</span><b>${C.formatClock(s.crossStart)}</b></div>
-      <div class="kv muted small"><span>건너는 데 ${C.formatDuration(s.crossSec)} (${s.length} m)</span></div>
+      <div class="kv muted small"><span>건너는 데 ${C.formatDuration(s.crossSec)} (${s.length} m) + 여유 ${CFG.SAFETY_MARGIN_SEC}초</span></div>
     </li>`;
   }
 
-  // ───────────────────────── 공통 버튼 / 시작 ─────────────────────────
-  $("btn-back").addEventListener("click", () => {
-    if (gps.watchId !== null) stopGpsWatch();
-    show("home");
-  });
-  $("btn-open-settings").addEventListener("click", () => show("settings"));
-
+  // ───────────────────────── 시작 ─────────────────────────
   async function loadSignalTable() {
     try {
-      // 캐시 때문에 교체한 신호표가 안 보이는 일을 막기 위해 no-cache
       const res = await fetch(CFG.signalTableUrl, { cache: "no-cache" });
       if (!res.ok) throw new Error("HTTP " + res.status);
-      signalTable = await res.json();
+      S.table = await res.json();
       $("data-info").textContent =
-        `신호 데이터: ${signalTable.source || "출처 미상"}${signalTable.day_type ? " · " + signalTable.day_type : ""}`;
+        `예상 신호 데이터: ${S.table.source || "출처 미상"}${S.table.day_type ? " · " + S.table.day_type : ""}`;
     } catch (e) {
       showMsg($("global-msg"),
-        `신호표(${CFG.signalTableUrl})를 불러오지 못했어요. 파일을 직접 열었다면 웹 서버(https)로 열어 주세요. (${e.message})`,
+        `신호표(${CFG.signalTableUrl})를 불러오지 못했어요. 파일을 직접 열었다면 웹 서버로 열어 주세요. (${e.message})`,
         "error");
     }
   }
 
-  renderDestinations();
-  renderGpsList();
-  show(loadSpeed() ? "home" : "settings");
-  loadSignalTable();
+  initMap();
+  startPositionWatch();
+  const needSetup = !loadCode() || !loadSpeeds().normal;
+  loadSignalTable().then(() => { if (!needSetup) tick(); });
+  show(needSetup ? "settings" : "main");
+
+  pollSignals();
+  setInterval(() => { if (!document.hidden) pollSignals(); }, CFG.POLL_INTERVAL_MS);
+  setInterval(tick, 1000);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) { pollSignals().then(tick); }
+  });
 })();

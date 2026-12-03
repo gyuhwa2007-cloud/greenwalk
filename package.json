@@ -1,0 +1,6 @@
+{
+  "name": "greenwalk",
+  "version": "2.0.0",
+  "private": true,
+  "description": "횡단보도 신호를 고려한 걷기 경로 안내 (정적 페이지 + Vercel 함수 api/signal.js)"
+}

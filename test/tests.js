@@ -1,0 +1,360 @@
+/*
+ * GreenWalk 테스트 모음. test.html 이 불러서 실행합니다.
+ * runGreenWalkTests(C = GreenWalkCalc, T = GreenWalkTData, CFG = GREENWALK_CONFIG, check)
+ * 실제 네트워크 호출은 하지 않습니다(T-Data 응답은 가짜 데이터).
+ */
+(function (root) {
+  "use strict";
+
+  function runGreenWalkTests(C, T, CFG, check) {
+    const near = (a, b, eps = 1e-6) => Math.abs(a - b) < eps;
+    const J = (x) => JSON.stringify(x);
+
+    // ── 테스트용 신호표 (실제 파일과 같은 구조) ──
+    const table = {
+      crosswalks: [
+        { id: 1, directions: {
+          // 07시: 100초 주기, 0초에 초록 시작, 20초 유지 / 08시: 위상 50
+          X: { "07": { cycle_sec: 100, green_sec: 20, phase_sec: 0 },
+               "08": { cycle_sec: 100, green_sec: 20, phase_sec: 50 } } } },
+        { id: 2, directions: {
+          Y: { "05": { cycle_sec: 150, green_sec: 36, phase_sec: 105.7 },
+               "13": { cycle_sec: 150, green_sec: 36, phase_sec: 95.7 } } } },
+        { id: 3, directions: {
+          Z: { "10": { cycle_sec: 100, green_sec: 5, phase_sec: 0 } } } },
+        { id: 4, directions: {
+          T: { "08": { cycle_sec: 100, green_sec: 30, phase_sec: 0 },
+               "10": { cycle_sec: 100, green_sec: 30, phase_sec: 0 } } } },
+        // 횡단보도 2개 연결 테스트용
+        { id: 10, directions: { A: { "07": { cycle_sec: 100, green_sec: 30, phase_sec: 0 } } } },
+        { id: 11, directions: { B: { "07": { cycle_sec: 100, green_sec: 30, phase_sec: 50 } } } },
+        // 사거리 순서 비교 테스트용 (같은 교차로 20, 방향 4개)
+        { id: 20, directions: {
+          N: { "07": { cycle_sec: 100, green_sec: 30, phase_sec: 0 } },
+          E: { "07": { cycle_sec: 100, green_sec: 30, phase_sec: 50 } },
+          W: { "07": { cycle_sec: 100, green_sec: 30, phase_sec: 0 } },
+          S: { "07": { cycle_sec: 100, green_sec: 30, phase_sec: 15 } } } },
+      ],
+    };
+    const H7 = 7 * 3600, H8 = 8 * 3600;
+
+    // ════════════════ 1번째 버전 테스트 (그대로 유지) ════════════════
+    check("mod 음수", C.mod(-10, 150) === 140, C.mod(-10, 150));
+    check("KST 자정 = UTC 15시", near(C.kstSecondsOfDay(new Date(Date.UTC(2026, 0, 1, 15, 0, 0))), 0));
+    check("KST 09:30", near(C.kstSecondsOfDay(new Date(Date.UTC(2026, 0, 1, 0, 30, 0))), 9.5 * 3600));
+    check("formatClock", C.formatClock(3661) === "01:01:01", C.formatClock(3661));
+    check("formatClock 자정 넘김", C.formatClock(86400 + 60) === "00:01:00", C.formatClock(86460));
+    check("formatDuration", C.formatDuration(125) === "2분 5초" && C.formatDuration(40) === "40초" && C.formatDuration(120) === "2분");
+    check("km/h ↔ m/s", near(C.kmhToMps(3.6), 1) && near(C.mpsToKmh(1), 3.6));
+    const deg = C.haversineMeters(37, 127, 38, 127);
+    check("하버사인 위도 1도 ≈ 111km", deg > 110000 && deg < 112500, deg);
+    check("평균 속도", near(C.averageSpeed([1, 1.2, 1.4]), 1.2));
+
+    let p = C.getSignalParams(table, 1, "X", 7);
+    check("시간대 정확히 있음 → 추정 아님", p && !p.estimated && p.params.phase_sec === 0);
+    p = C.getSignalParams(table, 2, "Y", 9);
+    check("가장 가까운 시간대 (9시 → 5시/13시 동률이면 이른 5시)", p.estimated && p.hourUsed === 5, J(p));
+    p = C.getSignalParams(table, 2, "Y", 12);
+    check("가장 가까운 시간대 (12시 → 13시)", p.estimated && p.hourUsed === 13);
+    p = C.getSignalParams(table, 2, "Y", 23);
+    check("자정 넘어 가까운 시간대 (23시 → 5시)", p.hourUsed === 5, J(p));
+    check("없는 횡단보도/방향 → null", C.getSignalParams(table, 999, "X", 7) === null && C.getSignalParams(table, 1, "NO", 7) === null);
+
+    const yp = { cycle_sec: 150, green_sec: 36, phase_sec: 105.7 };
+    let st = C.signalStateAt(yp, 105.7);
+    check("초록 시작 순간 남은 36초", st.isGreen && near(st.remaining, 36));
+    st = C.signalStateAt(yp, 105.7 + 36);
+    check("초록 끝난 순간 = 빨간불, 다음 초록 +150", !st.isGreen && near(st.nextGreenStart, 255.7));
+    st = C.signalStateAt(yp, 0);
+    check("phase 이전 시각도 주기 계산 (0초는 빨간불)", !st.isGreen && near(st.nextGreenStart, 105.7), J(st));
+    st = C.signalStateAt(yp, 105.7 - 150 + 10);
+    check("이전 주기의 초록 (음수 방향)", st.isGreen && near(st.remaining, 26));
+
+    let r = C.findCrossing(table, 1, "X", H7 + 5, 10);
+    check("초록 남은 시간 충분 → 대기 0", r.ok && near(r.wait, 0) && !r.missedShortGreen, J(r));
+    r = C.findCrossing(table, 1, "X", H7 + 15, 10);
+    check("초록 남았지만 부족 → 다음 초록까지 대기(85초)", r.ok && near(r.wait, 85) && r.missedShortGreen, J(r));
+    r = C.findCrossing(table, 1, "X", H7 + 10, 10);
+    check("남은 초록 = 필요 시간 → 바로 건넘", r.ok && near(r.wait, 0));
+    r = C.findCrossing(table, 1, "X", H7 + 30, 10);
+    check("빨간불 → 다음 초록까지 대기(70초)", r.ok && near(r.wait, 70) && !r.missedShortGreen && !r.arrivalState.isGreen);
+    r = C.findCrossing(table, 1, "X", H7 + 3590, 10);
+    check("정시를 넘기면 새 시간대 신호로 계산 (08:00:50 건넘)", r.ok && near(r.crossStart, H8 + 50) && near(r.wait, 60), J(r));
+    r = C.findCrossing(table, 3, "Z", 10 * 3600, 10);
+    check("초록불이 항상 짧으면 계산 실패(뛰라고 하지 않음)", !r.ok, J(r));
+    r = C.findCrossing(table, 4, "T", 9 * 3600 + 50, 10);
+    check("데이터 없는 시간대 → 추정 표시", r.ok && r.estimated);
+
+    const route = { id: "R", name: "테스트", segments: [
+      { type: "walk", label: "집→횡단", distance_m: 100 },
+      { type: "crosswalk", label: "횡단", crosswalk_id: 1, direction: "X", length_m: 10 },
+      { type: "walk", label: "횡단→교회", distance_m: 50 },
+    ] };
+    let rr = C.computeRoute(route, table, 1, H7);
+    check("경로: 도착 순간 초록 시작 → 대기 0, 총 160초", rr.ok && near(rr.totalWait, 0) && near(rr.totalSec, 160), J(rr));
+    rr = C.computeRoute(route, table, 1, H7 + 30);
+    check("경로: 빨간불 대기 70초, 총 230초", rr.ok && near(rr.totalWait, 70) && near(rr.totalSec, 230), J(rr));
+    check("경로: 횡단보도 도착 시각", near(rr.steps[1].arrive, H7 + 130) && near(rr.steps[1].crossStart, H7 + 200));
+
+    const broken = { id: "B", name: "빈 거리", segments: [{ type: "walk", label: "집→?", distance_m: null }] };
+    check("거리 빈 값 → 오류", !C.computeRoute(broken, table, 1, H7).ok);
+
+    const fast = { id: "F", name: "짧은 길", segments: [{ type: "walk", label: "직진", distance_m: 100 }] };
+    const all = C.computeAllRoutes([broken, route, fast], table, 1, H7);
+    check("정렬: 빠른 경로 먼저, 실패 경로 맨 뒤",
+      all[0].route.id === "F" && all[1].route.id === "R" && all[2].route.id === "B",
+      all.map((x) => x.route.id).join(","));
+
+    // ════════════════ 2번째 버전: 여유 시간 5초 ════════════════
+    r = C.findCrossing(table, 1, "X", H7 + 5, 10, { marginSec: 5 });       // 남은 15 ≥ 10+5
+    check("여유 5초: 남은 15초 = 10+5 → 바로 건넘", r.ok && near(r.wait, 0), J(r));
+    r = C.findCrossing(table, 1, "X", H7 + 6, 10, { marginSec: 5 });       // 남은 14 < 15
+    check("여유 5초: 남은 14초 < 10+5 → 다음 초록(94초 대기)", r.ok && near(r.wait, 94) && r.missedShortGreen, J(r));
+
+    // ════════════════ 횡단보도 2개 연결 계산 ════════════════
+    const chain = { id: "CH", name: "두 개", segments: [
+      { type: "walk", label: "출발→①", distance_m: 100 },
+      { type: "crosswalk", key: "a", label: "①", crosswalk_id: 10, direction: "A", length_m: 10 },
+      { type: "walk", label: "①→②", distance_m: 20 },
+      { type: "crosswalk", key: "b", label: "②", crosswalk_id: 11, direction: "B", length_m: 10 },
+      { type: "walk", label: "②→교회", distance_m: 30 },
+    ] };
+    rr = C.computeRoute(chain, table, 1, H7, { marginSec: 5 });
+    // ① 07:01:40 도착 초록 시작 → 바로, ② 07:02:10 도착(위상 50 → 빨간불) → 07:02:30 까지 20초 대기
+    check("2개 연결: ① 바로, ② 20초 대기, 총 190초",
+      rr.ok && near(rr.steps[1].wait, 0) && near(rr.steps[3].arrive, H7 + 130) &&
+      near(rr.steps[3].wait, 20) && near(rr.totalSec, 190) && near(rr.totalWait, 20), J(rr));
+    rr = C.computeRoute(chain, table, 1, H7 + 80, { marginSec: 5 });
+    // ① 07:03:00 도착 빨간불 → 20초 대기 → 07:03:20 건넘 → ② 도착 07:03:50 (대기 반영)
+    check("2개 연결: 첫 번째 대기 시간이 두 번째 도착 시각에 반영됨",
+      rr.ok && near(rr.steps[1].wait, 20) && near(rr.steps[3].arrive, H7 + 230) &&
+      near(rr.steps[3].wait, 20) && near(rr.arriveSod, H7 + 290) && near(rr.totalWait, 40), J(rr));
+
+    // ════════════════ config 펼치기 + 건너는 순서 비교 ════════════════
+    const tcfg = {
+      church: { lat: 37.5, lon: 127.0 },
+      crosswalks: {
+        n: { label: "북쪽 강서로", short: "북쪽 강서로", crosswalk_id: 20, direction: "N", length_m: 10, lat: 37.5010, lon: 127.0, axis: "ew" },
+        e: { label: "동쪽 옆길", short: "동쪽 옆길", crosswalk_id: 20, direction: "E", length_m: 10, lat: 37.5008, lon: 127.0002, axis: "ns" },
+        w: { label: "서쪽 옆길", short: "서쪽 옆길", crosswalk_id: 20, direction: "W", length_m: 10, lat: 37.5008, lon: 126.9998, axis: "ns" },
+        s: { label: "남쪽 강서로", short: "남쪽 강서로", crosswalk_id: 20, direction: "S", length_m: 10, lat: 37.5006, lon: 127.0, axis: "ew" },
+      },
+      routes: [
+        { id: "B-1", name: "경로 B-1", segments: [
+          { type: "walk", label: "출발→북", distance_m: 100 }, { type: "crosswalk", ref: "n" },
+          { type: "walk", label: "북→동", distance_m: 10 }, { type: "crosswalk", ref: "e" },
+          { type: "walk", label: "동→교회", distance_m: 50 }] },
+        { id: "B-2", name: "경로 B-2", segments: [
+          { type: "walk", label: "출발→서", distance_m: 100 }, { type: "crosswalk", ref: "w" },
+          { type: "walk", label: "서→남", distance_m: 10 }, { type: "crosswalk", ref: "s" },
+          { type: "walk", label: "남→교회", distance_m: 50 }] },
+      ],
+    };
+    const troutes = C.resolveRoutes(tcfg);
+    check("resolveRoutes: ref → 횡단보도 값 채움",
+      troutes[1].segments[1].key === "w" && troutes[1].segments[1].crosswalk_id === 20 &&
+      troutes[1].segments[1].direction === "W" && troutes[1].segments[1].length_m === 10, J(troutes[1].segments[1]));
+    let threw = false;
+    try { C.resolveRoutes({ crosswalks: {}, routes: [{ id: "X", segments: [{ type: "crosswalk", ref: "없음" }] }] }); }
+    catch (e) { threw = true; }
+    check("resolveRoutes: 없는 횡단보도 → 오류", threw);
+
+    const tres = C.computeAllRoutes(troutes, table, 1, H7, { marginSec: 5 });
+    // B-1: 북 07:01:40 바로 → 동 07:02:00 도착(빨간불) → 07:02:30 → 교회 07:03:30
+    // B-2: 서 07:01:40 바로 → 남 07:02:00 도착(초록 25초 남음) → 바로 → 교회 07:03:00
+    check("순서 비교: B-2(서쪽 옆길 먼저)가 30초 빠름 → 먼저 정렬",
+      tres[0].route.id === "B-2" && near(tres[0].arriveSod, H7 + 180) && near(tres[1].arriveSod, H7 + 210),
+      tres.map((x) => `${x.route.id}@${x.arriveSod - H7}`).join(","));
+    const cmp = C.compareOrders(tres, ["B-1", "B-2"]);
+    check("compareOrders: faster=B-2, 30초 차이", cmp && cmp.faster.route.id === "B-2" && near(cmp.diffSec, 30) && !cmp.same, J(cmp && { f: cmp.faster.route.id, d: cmp.diffSec }));
+    const sent = C.orderCompareSentence(cmp, "우장산역 사거리");
+    check("순서 문장: 서쪽 옆길 → 남쪽 강서로, 30초",
+      sent.includes("우장산역 사거리") && sent.includes("서쪽 옆길 → 남쪽 강서로") && sent.includes("30초") && sent.includes("북쪽 강서로부터"), sent);
+    check("orderSentence: 화살표 순서", C.orderSentence(tres[0]) === "서쪽 옆길 → 남쪽 강서로 순서로 건너세요.", C.orderSentence(tres[0]));
+    const tres2 = C.computeAllRoutes(troutes, table, 1, H7 + 1000, { marginSec: 5 });
+    const cmp2 = C.compareOrders(tres2, ["B-1", "B-2"]);
+    check("compareOrders: 한쪽 경로가 없으면 null", C.compareOrders([tres[0]], ["B-1", "B-2"]) === null);
+    check("compareOrders: 차이 3초 미만이면 '비슷'", (function () {
+      const fake = [{ ok: true, route: { id: "B-1" }, arriveSod: 100, steps: [] },
+                    { ok: true, route: { id: "B-2" }, arriveSod: 101, steps: [] }];
+      const c = C.compareOrders(fake, ["B-1", "B-2"]);
+      return c.same && C.orderCompareSentence(c, "사거리").includes("비슷");
+    })());
+    check("compareOrders: 다른 시각에도 계산됨", !!cmp2);
+
+    // ════════════════ 남은 경로 (GPS 진행) ════════════════
+    const b2 = troutes[1], b1 = troutes[0];
+    let rem = C.remainingRoute(b2, [], null, tcfg.church);
+    check("남은 경로: 진행 없음·GPS 없음 → 그대로", !rem.invalid && rem.route.segments.length === 5 && rem.next.key === "w" && rem.distanceToNext === null);
+    rem = C.remainingRoute(b2, ["w"], null, tcfg.church);
+    check("남은 경로: 서쪽 옆길 건넌 뒤 → 남쪽 강서로부터", !rem.invalid && rem.next.key === "s" && rem.route.segments.length === 3 && rem.route.segments[0].distance_m === 10, J(rem.route.segments.map((s) => s.label)));
+    check("남은 경로: B-1 은 서쪽 옆길을 건너면 쓸 수 없음", C.remainingRoute(b1, ["w"], null, tcfg.church).invalid);
+    check("남은 경로: 앞 횡단보도를 건너뛰고 뒤만 건넌 경우 → 쓸 수 없음", C.remainingRoute(b1, ["e"], null, tcfg.church).invalid);
+    const pos100 = { lat: tcfg.crosswalks.w.lat + 100 / 111320 * 1, lon: tcfg.crosswalks.w.lon };
+    rem = C.remainingRoute(b2, [], pos100, tcfg.church, 1.2);
+    check("남은 경로: GPS 직선 100m × 1.2 = 약 120m",
+      near(rem.distanceToNext, 120, 1) && rem.route.segments[0].fromGps && near(rem.route.segments[0].distance_m, 120, 1), rem.distanceToNext);
+    rem = C.remainingRoute(b2, ["w", "s"], tcfg.church, tcfg.church);
+    check("남은 경로: 다 건넜으면 다음=도착지", !rem.invalid && rem.next === null && near(rem.distanceToNext, 0));
+
+    // ════════════════ 실시간 값 + 신호표 ════════════════
+    const base = { cycle_sec: 100, green_sec: 30, phase_sec: 0 };
+    let lp = C.liveAdjustedParams(base, { sod: 1000, state: "red", remaining: 20 });
+    check("실시간 빨간불 20초 남음 → 1020초에 초록 시작", near(lp.phase_sec, 20) && lp.green_sec === 30, J(lp));
+    lp = C.liveAdjustedParams(base, { sod: 1000, state: "green", remaining: 10 });
+    check("실시간 초록 10초 남음 → 1010초에 초록 끝", C.signalStateAt(lp, 1000).isGreen &&
+      near(C.signalStateAt(lp, 1000).remaining, 10) && !C.signalStateAt(lp, 1010).isGreen, J(lp));
+
+    const liveRed = { sod: H7 + 0, state: "red", remaining: 50 };     // 신호표로는 이때 초록 시작인데 실시간은 빨강
+    let m = C.makeSignalModel(table, 1, "X", liveRed);
+    st = m.stateAt(H7 + 10);
+    check("실시간 모델: 1초씩 줄어드는 남은 시간 (10초 뒤 40초 남음)", !st.isGreen && near(st.nextGreenStart - (H7 + 10), 40) && st.source === "live", J(st));
+    st = m.stateAt(H7 + 50);
+    check("실시간 모델: 0이 되면 상태가 바뀜 (빨강 → 초록)", st.isGreen && near(st.remaining, 20) && st.source === "live", J(st));
+    st = m.stateAt(H7 + C.LIVE_HORIZON_SEC + 5);
+    check("실시간 모델: 유효 시간 지나면 신호표(예상)", st.source === "table");
+    r = C.findCrossing(table, 1, "X", H7, 10, { live: liveRed });
+    check("findCrossing: 실시간 값이 신호표보다 우선", r.ok && near(r.crossStart, H7 + 50) && r.source === "live", J(r));
+    r = C.findCrossing(table, 1, "X", H7, 10);
+    check("findCrossing: 실시간 없으면 신호표(예상)", r.ok && near(r.crossStart, H7) && r.source === "table");
+    m = C.makeSignalModel(table, 1, "X", { sod: H7, state: "unknown", remaining: 5 });
+    check("실시간 상태가 green/red 가 아니면 무시", m && !m.hasLive && m.stateAt(H7 + 1).source === "table");
+    rr = C.computeRoute(route, table, 1, H7, { live: { [C.liveKey(1, "X")]: { sod: H7 + 100, state: "red", remaining: 30 } } });
+    check("computeRoute: 실시간 키(id:방향)로 적용 → 30초 대기, 실시간 표시",
+      rr.ok && near(rr.steps[1].wait, 30) && rr.steps[1].source === "live" && rr.usedLive, J(rr.steps[1]));
+
+    // ════════════════ 속도 안내 규칙 1~3 ════════════════
+    // 신호: 07시 100초 주기, 0~20초 초록. 횡단보도 5m, 평소 1 m/s → 필요 = 5 + 여유 5 = 10초
+    const model = C.makeSignalModel(table, 1, "X", null);
+    const G = (nowOff, D, fastMps) => C.speedGuidance({
+      model, nowSod: H7 + nowOff, distance_m: D, length_m: 5,
+      normalMps: 1, fastMps: fastMps === undefined ? 1.5 : fastMps, marginSec: 5 });
+    let g = G(0, 5);
+    check("규칙 1: 평소 속도로 건널 수 있음 → 그대로 가세요", g.kind === "keep" && g.text === "그대로 가세요" && g.tone === "green", J(g));
+    g = G(0, 15);   // 평소 15초 도착(초록 5초 남음, 부족) / 빠른 걸음 10초 도착(10초 남음, 가능)
+    check("규칙 2: 빠른 걸음으로는 가능 → 조금 빨리 (약 5.4km/h)", g.kind === "faster" && g.text === "조금 빨리 걸으세요 (약 5.4km/h)" && g.tone === "green", J(g));
+    g = G(30, 100); // 평소 130초 도착(빨강→200초), 빠른 걸음 96.7초 도착 → 100초 초록을 잡음. 늦어도 110초 도착 → 100m/80초
+    check("규칙 2: 빠른 걸음이면 더 이른 초록불 → 필요한 최소 속도(약 4.5km/h)", g.kind === "faster" && near(g.speedKmh, 4.5), J(g));
+    g = G(30, 100, 1.2); // 빠른 걸음 113.3초 도착(초록 6.7초 남음, 부족) → 다음 초록 200초에 맞춰 100m/170초
+    check("규칙 3: 빠른 걸음도 불가 → 천천히 가세요 (약 2.1km/h)", g.kind === "slower" && g.text === "천천히 가세요 (약 2.1km/h)" && g.tone === "red", J(g));
+    g = G(30, 10, null); // 평소 40초 도착 → 100초 초록, 맞추려면 10m/70초 = 0.5km/h < 2 → 기다림
+    check("규칙 3: 2km/h보다 느려야 하면 → 평소대로, 약 60초 기다려요", g.kind === "wait" && g.text === "평소대로 가세요, 약 60초 기다려요" && g.tone === "red", J(g));
+    g = G(0, 15, null);
+    check("빠른 걸음 속도가 없으면 규칙 2 건너뜀", g.kind !== "faster", J(g));
+    g = G(0, 15, 0.8);
+    check("빠른 걸음이 평소보다 느리면 무시", g.kind !== "faster", J(g));
+
+    // "뛰세요"가 절대 나오지 않는지: 여러 시각·거리·속도 조합 전부 확인
+    let bad = null, cnt = 0, overFast = null;
+    const kinds = new Set(["keep", "faster", "slower", "wait", "unknown"]);
+    for (let off = 0; off < 200; off += 1) {
+      for (let D = 0; D <= 160; D += 7) {
+        for (const vf of [null, 1.2, 1.5, 2.2]) {
+          const x = G(off, D, vf);
+          cnt++;
+          if (/뛰|달려|run/i.test(x.text) || !kinds.has(x.kind)) bad = bad || { off, D, vf, x };
+          if (x.kind === "faster" && x.speedKmh > C.mpsToKmh(vf) + 0.1) overFast = overFast || { off, D, vf, x };
+        }
+      }
+    }
+    check(`"뛰세요"는 어떤 경우에도 나오지 않음 (${cnt}가지 조합)`, bad === null, J(bad));
+    check("빨리 걷기 안내 속도는 빠른 걸음 속도를 넘지 않음", overFast === null, J(overFast));
+
+    // ════════════════ 안내 안정화 (8초 유지, 확실히 바뀔 때만) ════════════════
+    const K = (kind, extra) => Object.assign({ kind, text: kind }, extra || {});
+    let s = C.stabilizeGuidance(null, K("keep"), 0);
+    check("안정화: 처음 안내는 바로 보임", s.shown.kind === "keep");
+    s = C.stabilizeGuidance(s, K("faster"), 1000);
+    s = C.stabilizeGuidance(s, K("faster"), 2000);
+    s = C.stabilizeGuidance(s, K("faster"), 3000);
+    check("안정화: 8초 전에는 안 바뀜", s.shown.kind === "keep", J(s));
+    for (let t = 4000; t <= 8000; t += 1000) s = C.stabilizeGuidance(s, K("faster"), t);
+    check("안정화: 8초 지나고 계속 같은 판단 → 바뀜", s.shown.kind === "faster" && s.since === 8000, J(s));
+    for (const [t, k] of [[17000, "keep"], [18000, "faster"], [19000, "keep"], [20000, "faster"], [21000, "keep"]]) {
+      s = C.stabilizeGuidance(s, K(k), t);
+    }
+    check("안정화: 판단이 오락가락하면 안 바뀜", s.shown.kind === "faster", J(s));
+    s = C.stabilizeGuidance(s, K("faster", { speedKmh: 5.6 }), 22000);
+    check("안정화: 같은 안내 안의 숫자는 바로 갱신", s.shown.speedKmh === 5.6 && s.since === 8000);
+
+    // ════════════════ GPS로 건넜는지 ════════════════
+    const cwE = { lat: 37.5, lon: 127.0, axis: "ew", length_m: 30 };
+    const mx = 1 / (111320 * Math.cos(37.5 * Math.PI / 180)); // 동쪽 1m 의 경도
+    const my = 1 / 111320;                                     // 북쪽 1m 의 위도
+    let tr = C.updateCrossingTrack({}, cwE, { lat: 37.5, lon: 127.0 - 12 * mx });
+    check("건넘 판단: 서쪽 끝에 있음", tr.side === -1 && !tr.crossed, J(tr));
+    tr = C.updateCrossingTrack(tr, cwE, { lat: 37.5, lon: 127.0 });
+    check("건넘 판단: 가운데는 판단 보류", tr.side === -1 && !tr.crossed);
+    tr = C.updateCrossingTrack(tr, cwE, { lat: 37.5 + 3 * my, lon: 127.0 + 12 * mx });
+    check("건넘 판단: 동쪽 끝으로 넘어가면 건넌 것", tr.crossed, J(tr));
+    tr = {};
+    for (let y = -40; y <= 40; y += 5) tr = C.updateCrossingTrack(tr, cwE, { lat: 37.5 + y * my, lon: 127.0 - 12 * mx });
+    check("건넘 판단: 같은 쪽 인도를 따라 걸으면 건넌 게 아님", !tr.crossed && tr.side === -1, J(tr));
+    const cwN = { lat: 37.5, lon: 127.0, axis: "ns", length_m: 20 };
+    tr = C.updateCrossingTrack({}, cwN, { lat: 37.5 + 8 * my, lon: 127.0 });
+    tr = C.updateCrossingTrack(tr, cwN, { lat: 37.5 - 8 * my, lon: 127.0 + 2 * mx });
+    check("건넘 판단: 옆길(남북) 횡단", tr.crossed, J(tr));
+
+    // ════════════════ 속도 검사 ════════════════
+    check("속도 검사: 정상", C.validateSpeeds(4.5, 6, { min: 2, max: 8 }) === null);
+    check("속도 검사: 빠른 걸음 ≤ 평소 → 오류", !!C.validateSpeeds(5, 5, { min: 2, max: 8 }) && !!C.validateSpeeds(5, 4, { min: 2, max: 8 }));
+    check("속도 검사: 범위 밖 → 오류", !!C.validateSpeeds(1.5, null, { min: 2, max: 8 }) && !!C.validateSpeeds(4, 9, { min: 2, max: 8 }));
+    check("속도 검사: 빠른 걸음 미설정 허용", C.validateSpeeds(4, null, { min: 2, max: 8 }) === null);
+    check("formatHM: 분 올림", C.formatHM(10 * 3600 + 41 * 60 + 1) === "10:42" && C.formatHM(10 * 3600 + 42 * 60) === "10:42");
+
+    // ════════════════ 실제 config.js 검사 ════════════════
+    if (CFG) {
+      const routes = C.resolveRoutes(CFG);
+      check("config: 경로 4개 (A, B-1, B-2, C)", routes.map((x) => x.id).join(",") === "A,B-1,B-2,C");
+      check("config: 모든 경로가 횡단보도 2개", routes.every((x) => x.segments.filter((s) => s.type === "crosswalk").length === 2));
+      const keysOf = (id) => routes.find((x) => x.id === id).segments.filter((s) => s.type === "crosswalk").map((s) => s.key).join(">");
+      check("config: 경로별 횡단보도 순서",
+        keysOf("A") === "daiso>sideEast" && keysOf("B-1") === "gangseoNorth>sideEast" &&
+        keysOf("B-2") === "sideWest>gangseoSouth" && keysOf("C") === "sideWest>church915");
+      const m1179 = (typeof INTERSECTION_1179 !== "undefined") ? INTERSECTION_1179 : null;
+      check("config: 1179 방향은 INTERSECTION_1179 에서 옴", m1179 &&
+        CFG.crosswalks.gangseoNorth.direction === m1179.gangseoNorth && CFG.crosswalks.sideWest.direction === m1179.sideWest &&
+        CFG.crosswalks.gangseoSouth.direction === m1179.gangseoSouth && CFG.crosswalks.sideEast.direction === m1179.sideEast);
+      check("config: 모든 횡단보도에 좌표·길이", Object.values(CFG.crosswalks).every((c) => Number.isFinite(c.lat) && Number.isFinite(c.lon) && c.length_m > 0));
+      check("config: 교회 좌표 있음, 예시 표시 유지", Number.isFinite(CFG.church.lat) && Number.isFinite(CFG.church.lon) && CFG.DISTANCES_ARE_EXAMPLES === true);
+    }
+
+    // ════════════════ /api/signal 간추리기 (가짜 T-Data 응답) ════════════════
+    const fake = [
+      { itstId: "1179", trsmUtcTime: 1764460800000,
+        etPdsgRmdrCs: 999, etPdsgStatNm: "protected-Movement-Allowed" },          // 오래된 행
+      { itstId: "1179", trsmUtcTime: 1764460805000,
+        etPdsgRmdrCs: 253, etPdsgStatNm: "stop-And-Remain",
+        wtPdsgRmdrCs: 120, wtPdsgStatNm: "protected-Movement-Allowed",
+        ntPdsgRmdrCs: 40, ntPdsgStatNm: "permissive-clearance",
+        stPdsgRmdrCs: 300, stPdsgStatNm: "permissive-Movement-Allowed",
+        swPdsgRmdrCs: null, swPdsgStatNm: "dark",
+        ntStsgRmdrCs: 77, ntStsgStatNm: "stop-And-Remain" },                     // 차량 신호(무시)
+      { itstId: "915", trsmUtcTime: 1764460806000, swPdsgRmdrCs: 50, swPdsgStatNm: "stop-And-Remain" },
+    ];
+    const sm = T.summarizeSignal(fake, 1179);
+    check("간추리기: 최신 행 사용, observedAt", sm && sm.id === 1179 && sm.observedAt === 1764460805000, J(sm));
+    check("간추리기: 0.1초 단위 → 초 (253 → 25.3)", sm.peds.ET.state === "red" && near(sm.peds.ET.remainingSec, 25.3), J(sm.peds.ET));
+    check("간추리기: 초록 상태 3종",
+      sm.peds.WT.state === "green" && sm.peds.NT.state === "green" && sm.peds.ST.state === "green" && near(sm.peds.WT.remainingSec, 12));
+    check("간추리기: 그 밖의 상태는 unknown, 잔여시간 없음 → null", sm.peds.SW.state === "unknown" && sm.peds.SW.remainingSec === null);
+    check("간추리기: 보행신호만 (차량 신호·없는 방향 제외)",
+      Object.keys(sm.peds).sort().join(",") === "ET,NT,ST,SW,WT" && !J(sm).includes("Stsg"), Object.keys(sm.peds).join(","));
+    check("간추리기: 다른 교차로 행 섞여도 해당 id 만", T.summarizeSignal(fake, 915).peds.SW.state === "red" && near(T.summarizeSignal(fake, 915).peds.SW.remainingSec, 5));
+    check("간추리기: 해당 교차로 없음 → null", T.summarizeSignal(fake, 21179) === null && T.summarizeSignal([], 1) === null);
+    check("간추리기: 객체로 감싼 응답도 처리", T.summarizeSignal({ data: fake }, 1179).peds.ET.state === "red");
+    check("간추리기: 이상한 잔여시간 → null", T.csToSec(-5) === null && T.csToSec("abc") === null && T.csToSec(undefined) === null && T.csToSec(0) === 0);
+    check("상태 이름 대소문자 무시", T.pedState("STOP-AND-REMAIN") === "red" && T.pedState("Protected-Movement-Allowed") === "green" && T.pedState(null) === "unknown");
+
+    let ids = T.parseIds("1179,21179,915");
+    check("ids: 숫자 3개 → 정렬", ids.ok && ids.ids.join(",") === "915,1179,21179", J(ids));
+    check("ids: 중복 제거", T.parseIds("1,1,2").ids.join(",") === "1,2");
+    check("ids: 6개 → 거절", !T.parseIds("1,2,3,4,5,6").ok);
+    check("ids: 5개 → 허용", T.parseIds("1,2,3,4,5").ok);
+    check("ids: 숫자 아님 → 거절", !T.parseIds("12a").ok && !T.parseIds("1;2").ok && !T.parseIds("-1").ok && !T.parseIds("1.5").ok);
+    check("ids: 빈 값 → 거절", !T.parseIds("").ok && !T.parseIds(null).ok);
+  }
+
+  if (typeof module !== "undefined" && module.exports) module.exports = runGreenWalkTests;
+  else root.runGreenWalkTests = runGreenWalkTests;
+})(typeof window !== "undefined" ? window : globalThis);

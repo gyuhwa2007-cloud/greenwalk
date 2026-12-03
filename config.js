@@ -1,64 +1,132 @@
 /*
- * GreenWalk 설정 파일 — 경로는 여기서만 고치면 됩니다.
+ * ▶ 우장산역 사거리(1179) 방향 매핑 — 아직 확정 안 됨. 현장에서 확인하면 여기만 바꾸세요.
+ *   현재 추정: ET·WT = 강서로 건너기, NT·ST = 옆길 건너기.
+ *   북쪽/남쪽, 서쪽/동쪽이 각각 어느 방향 값인지는 모름 → 반대면 서로 바꿔 넣으세요.
+ */
+const INTERSECTION_1179 = { gangseoNorth: "ET", gangseoSouth: "WT", sideWest: "NT", sideEast: "ST" };
+
+/*
+ * GreenWalk 설정 파일 — 경로·거리·좌표는 여기서만 고치면 됩니다.
  *
- * ▶ 각 경로는 "구간(segments)" 목록입니다. 위에서 아래 순서로 걷습니다.
- *    - { type: "walk",      label, distance_m }                       : 걷는 구간
- *    - { type: "crosswalk", label, crosswalk_id, direction, length_m } : 횡단보도
- *   crosswalk_id / direction 은 signal_table.json 의 id / directions 키와 같아야 합니다.
+ * ▶ crosswalks: 횡단보도 목록 (id·방향은 signal_table.json / T-Data 와 같아야 함)
+ *    - length_m : 횡단보도 길이                                   // 직접 입력
+ *    - lat, lon : 지도에 표시할 위치 (횡단보도 가운데)               // 직접 입력
+ *    - axis     : 건너는 방향. "ew" = 동↔서(강서로 건너기), "ns" = 남↔북(옆길 건너기)
+ *                 GPS로 "건넜는지" 판단할 때 씁니다.
+ *    - labelSide: 지도에서 신호 표시를 점의 어느 쪽에 그릴지 (n/s/e/w, 겹침 방지용)
  *
- * ▶ 거리 값(distance_m, length_m)은 지금은 "예시 값"입니다.  // 직접 입력
- *   실제 거리를 재서 채운 뒤 아래 DISTANCES_ARE_EXAMPLES 를 false 로 바꾸세요.
- *   (true 인 동안에는 결과 화면에 "예시 거리" 경고가 뜹니다.)
+ * ▶ routes: 각 경로는 "구간(segments)" 목록입니다. 위에서 아래 순서로 걷습니다.
+ *    - { type: "walk", label, distance_m }  : 걷는 구간                 // 직접 입력
+ *    - { type: "crosswalk", ref: "키" }     : crosswalks 의 횡단보도
+ *   첫 번째 걷는 구간(출발 → 첫 횡단보도)은 GPS 위치가 잡히면
+ *   "현재 위치 → 횡단보도 직선거리 × 1.2" 로 자동으로 바뀝니다.
  *
- * ▶ 집 주소·좌표는 넣지 마세요. 거리(m)만 있으면 계산됩니다.
+ * ▶ 거리 값은 지금은 "예시 값"입니다. 실제로 재서 채운 뒤 DISTANCES_ARE_EXAMPLES 를 false 로.
+ * ▶ 집 주소·좌표는 넣지 마세요. 출발점은 항상 "현재 위치"입니다.
  */
 window.GREENWALK_CONFIG = {
-  // 신호표 파일. 일요일 데이터로 바꿀 때는 파일만 같은 이름으로 교체하면 됩니다.
+  // 신호표 파일(실시간 값이 없을 때 쓰는 예측값). 일요일 데이터로 바꿀 때는 같은 이름으로 교체.
   signalTableUrl: "signal_table.json",
+  // 실시간 신호 중간 서버 (Vercel 함수 api/signal.js)
+  signalApiUrl: "/api/signal",
 
-  // 거리 값을 실제로 채웠으면 false 로 바꾸세요.
+  // 거리 값을 실제로 채웠으면 false 로 바꾸세요. (true 인 동안 화면에 "예시 거리" 경고)
   DISTANCES_ARE_EXAMPLES: true,
 
-  destinations: [
+  // 교회 좌표 (지도 표시, 마지막 구간 GPS 거리 계산용)
+  church: { label: "교회", lat: 37.54600, lon: 126.83700 },              // 직접 입력
+
+  crosswalks: {
+    daiso: {
+      label: "③ 다이소 앞 횡단보도 (강서로)", short: "③ 다이소 앞 강서로",
+      crosswalk_id: 21179, direction: "ET", axis: "ew", labelSide: "e",
+      length_m: 30,                                                        // 직접 입력
+      lat: 37.54949, lon: 126.83635,                                       // 직접 입력
+    },
+    gangseoNorth: {
+      label: "④ 사거리 북쪽 강서로", short: "④ 북쪽 강서로",
+      crosswalk_id: 1179, direction: INTERSECTION_1179.gangseoNorth, axis: "ew", labelSide: "n",
+      length_m: 35,                                                        // 직접 입력
+      lat: 37.54816, lon: 126.83636,                                       // 직접 입력
+    },
+    gangseoSouth: {
+      label: "④ 사거리 남쪽 강서로", short: "④ 남쪽 강서로",
+      crosswalk_id: 1179, direction: INTERSECTION_1179.gangseoSouth, axis: "ew", labelSide: "s",
+      length_m: 35,                                                        // 직접 입력
+      lat: 37.54776, lon: 126.83636,                                       // 직접 입력
+    },
+    sideWest: {
+      label: "④ 사거리 서쪽 옆길", short: "④ 서쪽 옆길",
+      crosswalk_id: 1179, direction: INTERSECTION_1179.sideWest, axis: "ns", labelSide: "w",
+      length_m: 20,                                                        // 직접 입력
+      lat: 37.54796, lon: 126.83606,                                       // 직접 입력
+    },
+    sideEast: {
+      label: "④ 사거리 동쪽 옆길", short: "④ 동쪽 옆길",
+      crosswalk_id: 1179, direction: INTERSECTION_1179.sideEast, axis: "ns", labelSide: "e",
+      length_m: 20,                                                        // 직접 입력
+      lat: 37.54796, lon: 126.83666,                                       // 직접 입력
+    },
+    church915: {
+      label: "⑤ 교회 앞 횡단보도", short: "⑤ 교회 앞",
+      crosswalk_id: 915, direction: "SW", axis: "ew", labelSide: "w",
+      length_m: 30,                                                        // 직접 입력
+      lat: 37.54597, lon: 126.83657,                                       // 직접 입력
+    },
+  },
+
+  routes: [
     {
-      id: "church",
-      label: "교회",
-      routes: [
-        {
-          id: "A",
-          name: "경로 A · ③ 다이소 앞 횡단보도",
-          segments: [
-            { type: "walk", label: "집 → ③ 다이소 앞 횡단보도", distance_m: 400 },   // 직접 입력
-            { type: "crosswalk", label: "③ 다이소 앞 횡단보도",
-              crosswalk_id: 21179, direction: "ET", length_m: 30 },                  // 직접 입력 (length_m)
-            { type: "walk", label: "③ → 교회", distance_m: 300 },                     // 직접 입력
-          ],
-        },
-        {
-          id: "B",
-          name: "경로 B · ④ 우장산역 사거리",
-          segments: [
-            { type: "walk", label: "집 → ④ 우장산역 사거리", distance_m: 350 },       // 직접 입력
-            { type: "crosswalk", label: "④ 우장산역 사거리",
-              crosswalk_id: 1179,
-              direction: "ET",   // 강서로 횡단 방향. 실제로 건너는 쪽이 WT 이면 "WT" 로 바꾸세요.
-              length_m: 35 },                                                         // 직접 입력 (length_m)
-            { type: "walk", label: "④ → 교회", distance_m: 380 },                     // 직접 입력
-          ],
-        },
-        {
-          id: "C",
-          name: "경로 C · ⑤ 교회 앞 횡단보도",
-          segments: [
-            { type: "walk", label: "집 → ⑤ 교회 앞 횡단보도", distance_m: 650 },      // 직접 입력
-            { type: "crosswalk", label: "⑤ 교회 앞 횡단보도",
-              crosswalk_id: 915, direction: "SW", length_m: 30 },                    // 직접 입력 (length_m)
-            { type: "walk", label: "⑤ → 교회", distance_m: 40 },                      // 직접 입력
-          ],
-        },
+      id: "A", name: "경로 A",
+      segments: [
+        { type: "walk", label: "출발 → ③ 다이소 앞", distance_m: 400 },         // 직접 입력
+        { type: "crosswalk", ref: "daiso" },
+        { type: "walk", label: "③ → ④ 동쪽 옆길", distance_m: 160 },            // 직접 입력
+        { type: "crosswalk", ref: "sideEast" },
+        { type: "walk", label: "④ 동쪽 옆길 → 교회", distance_m: 250 },         // 직접 입력
+      ],
+    },
+    {
+      id: "B-1", name: "경로 B-1",
+      segments: [
+        { type: "walk", label: "출발 → ④ 북쪽 강서로", distance_m: 350 },       // 직접 입력
+        { type: "crosswalk", ref: "gangseoNorth" },
+        { type: "walk", label: "④ 북쪽 → 동쪽 옆길", distance_m: 15 },          // 직접 입력
+        { type: "crosswalk", ref: "sideEast" },
+        { type: "walk", label: "④ 동쪽 옆길 → 교회", distance_m: 250 },         // 직접 입력
+      ],
+    },
+    {
+      id: "B-2", name: "경로 B-2",
+      segments: [
+        { type: "walk", label: "출발 → ④ 서쪽 옆길", distance_m: 340 },         // 직접 입력
+        { type: "crosswalk", ref: "sideWest" },
+        { type: "walk", label: "④ 서쪽 옆길 → 남쪽 강서로", distance_m: 15 },   // 직접 입력
+        { type: "crosswalk", ref: "gangseoSouth" },
+        { type: "walk", label: "④ 남쪽 강서로 → 교회", distance_m: 250 },       // 직접 입력
+      ],
+    },
+    {
+      id: "C", name: "경로 C",
+      segments: [
+        { type: "walk", label: "출발 → ④ 서쪽 옆길", distance_m: 340 },         // 직접 입력
+        { type: "crosswalk", ref: "sideWest" },
+        { type: "walk", label: "④ 서쪽 옆길 → ⑤ 교회 앞", distance_m: 215 },    // 직접 입력
+        { type: "crosswalk", ref: "church915" },
+        { type: "walk", label: "⑤ → 교회", distance_m: 40 },                    // 직접 입력
       ],
     },
   ],
+
+  // 우장산역 사거리에서 건너는 순서 비교 (같은 사거리, 순서만 다른 두 경로)
+  orderCompare: { place: "우장산역 사거리", routes: ["B-1", "B-2"] },
+
+  SAFETY_MARGIN_SEC: 5,          // 건널 수 있음 = 남은 초록 ≥ 길이 ÷ 평소 속도 + 이 값
+  GPS_DISTANCE_FACTOR: 1.2,      // GPS 직선거리 보정
+  GUIDE_START_M_DEFAULT: 100,    // 안내 시작 거리 기본값 (설정에서 바꿀 수 있음)
+  POLL_INTERVAL_MS: 5000,        // 실시간 신호 요청 간격
+  LIVE_MAX_AGE_SEC: 15,          // 이보다 오래된 실시간 값은 버리고 신호표(예상) 사용
+  GUIDE_HOLD_MS: 8000,           // 한 번 바꾼 안내는 최소 이 시간 유지
 
   // 걷는 속도 허용 범위 (km/h)
   speedLimitsKmh: { min: 2, max: 8 },

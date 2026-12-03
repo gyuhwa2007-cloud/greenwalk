@@ -5,122 +5,35 @@
   <title>GreenWalk 계산 테스트</title>
   <style>
     body { font-family: sans-serif; padding: 16px; }
-    .pass { color: #1f8a4c; } .fail { color: #c0392b; font-weight: bold; }
+    .pass { color: #0b6b35; } .fail { color: #b3261e; font-weight: bold; }
   </style>
 </head>
 <body>
-  <h1>GreenWalk 계산 테스트 (calc.js)</h1>
-  <p>이 파일을 브라우저로 열면 바로 실행됩니다. 서버가 필요 없어요.</p>
+  <h1>GreenWalk 테스트 (calc.js · lib/tdata.js · config.js)</h1>
+  <p>이 파일을 브라우저로 열면 바로 실행됩니다. 서버도, 실제 T-Data 호출도 필요 없어요.</p>
   <div id="summary"></div>
   <ul id="out"></ul>
 
+  <script src="config.js"></script>
   <script src="calc.js"></script>
+  <script src="lib/tdata.js"></script>
+  <script src="test/tests.js"></script>
   <script>
   (function () {
-    const C = window.GreenWalkCalc;
     const out = document.getElementById("out");
     let pass = 0, fail = 0;
-
     function check(name, cond, detail) {
       const li = document.createElement("li");
       li.className = cond ? "pass" : "fail";
-      li.textContent = (cond ? "PASS " : "FAIL ") + name + (cond ? "" : "  → " + (detail || ""));
+      li.textContent = (cond ? "PASS " : "FAIL ") + name + (cond ? "" : "  → " + (detail === undefined ? "" : detail));
       out.appendChild(li);
       cond ? pass++ : fail++;
     }
-    const near = (a, b, eps = 1e-6) => Math.abs(a - b) < eps;
-
-    // ── 테스트용 신호표 (실제 파일과 같은 구조) ──
-    const table = {
-      crosswalks: [
-        { id: 1, directions: {
-          // 07시: 100초 주기, 0초에 초록 시작, 20초 유지 / 08시: 위상 50
-          X: { "07": { cycle_sec: 100, green_sec: 20, phase_sec: 0 },
-               "08": { cycle_sec: 100, green_sec: 20, phase_sec: 50 } } } },
-        { id: 2, directions: {
-          Y: { "05": { cycle_sec: 150, green_sec: 36, phase_sec: 105.7 },
-               "13": { cycle_sec: 150, green_sec: 36, phase_sec: 95.7 } } } },
-        { id: 3, directions: {
-          Z: { "10": { cycle_sec: 100, green_sec: 5, phase_sec: 0 } } } },
-        { id: 4, directions: {
-          T: { "08": { cycle_sec: 100, green_sec: 30, phase_sec: 0 },
-               "10": { cycle_sec: 100, green_sec: 30, phase_sec: 0 } } } },
-      ],
-    };
-    const H7 = 7 * 3600, H8 = 8 * 3600;
-
-    // ── 기본 유틸 ──
-    check("mod 음수", C.mod(-10, 150) === 140, C.mod(-10, 150));
-    check("KST 자정 = UTC 15시", near(C.kstSecondsOfDay(new Date(Date.UTC(2026, 0, 1, 15, 0, 0))), 0));
-    check("KST 09:30", near(C.kstSecondsOfDay(new Date(Date.UTC(2026, 0, 1, 0, 30, 0))), 9.5 * 3600));
-    check("formatClock", C.formatClock(3661) === "01:01:01", C.formatClock(3661));
-    check("formatClock 자정 넘김", C.formatClock(86400 + 60) === "00:01:00", C.formatClock(86460));
-    check("formatDuration", C.formatDuration(125) === "2분 5초" && C.formatDuration(40) === "40초" && C.formatDuration(120) === "2분");
-    check("km/h ↔ m/s", near(C.kmhToMps(3.6), 1) && near(C.mpsToKmh(1), 3.6));
-    const deg = C.haversineMeters(37, 127, 38, 127);
-    check("하버사인 위도 1도 ≈ 111km", deg > 110000 && deg < 112500, deg);
-    check("평균 속도", near(C.averageSpeed([1, 1.2, 1.4]), 1.2));
-
-    // ── 신호 값 찾기 ──
-    let p = C.getSignalParams(table, 1, "X", 7);
-    check("시간대 정확히 있음 → 추정 아님", p && !p.estimated && p.params.phase_sec === 0);
-    p = C.getSignalParams(table, 2, "Y", 9);
-    check("가장 가까운 시간대 (9시 → 5시/13시 동률이면 이른 5시)", p.estimated && p.hourUsed === 5, JSON.stringify(p));
-    p = C.getSignalParams(table, 2, "Y", 12);
-    check("가장 가까운 시간대 (12시 → 13시)", p.estimated && p.hourUsed === 13);
-    p = C.getSignalParams(table, 2, "Y", 23);
-    check("자정 넘어 가까운 시간대 (23시 → 5시)", p.hourUsed === 5, JSON.stringify(p));
-    check("없는 횡단보도/방향 → null", C.getSignalParams(table, 999, "X", 7) === null && C.getSignalParams(table, 1, "NO", 7) === null);
-
-    // ── 신호 상태 ──
-    const yp = { cycle_sec: 150, green_sec: 36, phase_sec: 105.7 };
-    let st = C.signalStateAt(yp, 105.7);
-    check("초록 시작 순간 남은 36초", st.isGreen && near(st.remaining, 36));
-    st = C.signalStateAt(yp, 105.7 + 36);
-    check("초록 끝난 순간 = 빨간불, 다음 초록 +150", !st.isGreen && near(st.nextGreenStart, 255.7));
-    st = C.signalStateAt(yp, 0);
-    check("phase 이전 시각도 주기 계산 (0초는 빨간불)", !st.isGreen && near(st.nextGreenStart, 105.7), JSON.stringify(st));
-    st = C.signalStateAt(yp, 105.7 - 150 + 10);
-    check("이전 주기의 초록 (음수 방향)", st.isGreen && near(st.remaining, 26));
-
-    // ── 건너기 판단 ──
-    let r = C.findCrossing(table, 1, "X", H7 + 5, 10);           // 초록 15초 남음, 10초 필요
-    check("초록 남은 시간 충분 → 대기 0", r.ok && near(r.wait, 0) && !r.missedShortGreen, JSON.stringify(r));
-    r = C.findCrossing(table, 1, "X", H7 + 15, 10);              // 초록 5초 남음, 10초 필요
-    check("초록 남았지만 부족 → 다음 초록까지 대기(85초)", r.ok && near(r.wait, 85) && r.missedShortGreen, JSON.stringify(r));
-    r = C.findCrossing(table, 1, "X", H7 + 10, 10);              // 정확히 10초 남음
-    check("남은 초록 = 필요 시간 → 바로 건넘", r.ok && near(r.wait, 0));
-    r = C.findCrossing(table, 1, "X", H7 + 30, 10);              // 빨간불
-    check("빨간불 → 다음 초록까지 대기(70초)", r.ok && near(r.wait, 70) && !r.missedShortGreen && !r.arrivalState.isGreen);
-    r = C.findCrossing(table, 1, "X", H7 + 3590, 10);            // 07:59:50 빨간불, 8시부터 위상 변경
-    check("정시를 넘기면 새 시간대 신호로 계산 (08:00:50 건넘)", r.ok && near(r.crossStart, H8 + 50) && near(r.wait, 60), JSON.stringify(r));
-    r = C.findCrossing(table, 3, "Z", 10 * 3600, 10);            // 초록 5초 < 필요 10초
-    check("초록불이 항상 짧으면 계산 실패(뛰라고 하지 않음)", !r.ok, JSON.stringify(r));
-    r = C.findCrossing(table, 4, "T", 9 * 3600 + 50, 10);        // 9시 데이터 없음 → 8시/10시 값
-    check("데이터 없는 시간대 → 추정 표시", r.ok && r.estimated);
-
-    // ── 경로 계산 ──
-    const route = { id: "R", name: "테스트", segments: [
-      { type: "walk", label: "집→횡단", distance_m: 100 },
-      { type: "crosswalk", label: "횡단", crosswalk_id: 1, direction: "X", length_m: 10 },
-      { type: "walk", label: "횡단→교회", distance_m: 50 },
-    ] };
-    // 1 m/s, 07:00:00 출발 → 07:01:40 도착(빨간불, 다음 초록 07:01:40? 100%100=0 → 초록 시작!)
-    let rr = C.computeRoute(route, table, 1, H7);
-    check("경로: 도착 순간 초록 시작 → 대기 0, 총 160초", rr.ok && near(rr.totalWait, 0) && near(rr.totalSec, 160), JSON.stringify(rr));
-    rr = C.computeRoute(route, table, 1, H7 + 30);              // 횡단보도 도착 07:02:10 → 빨간불(30초 경과)
-    check("경로: 빨간불 대기 70초, 총 230초", rr.ok && near(rr.totalWait, 70) && near(rr.totalSec, 230), JSON.stringify(rr));
-    check("경로: 횡단보도 도착 시각", near(rr.steps[1].arrive, H7 + 130) && near(rr.steps[1].crossStart, H7 + 200));
-
-    const broken = { id: "B", name: "빈 거리", segments: [{ type: "walk", label: "집→?", distance_m: null }] };
-    check("거리 빈 값 → 오류", !C.computeRoute(broken, table, 1, H7).ok);
-
-    const fast = { id: "F", name: "짧은 길", segments: [{ type: "walk", label: "직진", distance_m: 100 }] };
-    const all = C.computeAllRoutes([broken, route, fast], table, 1, H7);
-    check("정렬: 빠른 경로 먼저, 실패 경로 맨 뒤",
-      all[0].route.id === "F" && all[1].route.id === "R" && all[2].route.id === "B",
-      all.map((x) => x.route.id).join(","));
-
+    try {
+      window.runGreenWalkTests(window.GreenWalkCalc, window.GreenWalkTData, window.GREENWALK_CONFIG, check);
+    } catch (e) {
+      check("테스트 실행 중 오류", false, e && e.stack ? e.stack : String(e));
+    }
     document.getElementById("summary").innerHTML =
       `<h2 id="result" class="${fail ? "fail" : "pass"}">${fail ? "FAIL" : "ALL PASS"}: ${pass} 통과, ${fail} 실패</h2>`;
   })();

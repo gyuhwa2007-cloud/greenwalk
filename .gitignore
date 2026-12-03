@@ -1,0 +1,10 @@
+# 비밀 값 (T-Data 인증키, 비밀 코드) — 절대 커밋하지 않음
+.env*
+
+# Vercel / Node
+.vercel
+node_modules/
+
+# OS
+.DS_Store
+Thumbs.db

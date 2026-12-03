@@ -3,86 +3,137 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#1f8a4c" />
+  <meta name="theme-color" content="#0b6b35" />
   <title>GreenWalk</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+        integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
   <header class="topbar">
     <button id="btn-back" class="icon-btn" aria-label="뒤로" hidden>←</button>
     <h1>GreenWalk</h1>
+    <span id="live-badge" class="live-badge gray">예상</span>
+    <button id="btn-settings" class="icon-btn gear" aria-label="설정">⚙</button>
   </header>
 
-  <main>
-    <!-- 데이터 로딩 오류 등 전체 알림 -->
-    <div id="global-msg" class="notice error" hidden></div>
+  <!-- ① 메인: 지도 + 큰 결과 카드 -->
+  <section id="screen-main" class="screen">
+    <div id="map" class="map" role="img" aria-label="횡단보도 신호 지도"></div>
 
-    <!-- ① 홈: 속도 요약 + 도착지 선택 -->
-    <section id="screen-home" class="screen">
+    <main>
+      <div id="global-msg" class="notice error" hidden></div>
+
+      <div id="result-card" class="result-card gray">
+        <div id="rc-headline" class="rc-headline">계산 준비 중…</div>
+        <div id="rc-guide" class="rc-guide"></div>
+        <div id="rc-guide-sub" class="rc-guide-sub"></div>
+        <div id="rc-order" class="rc-order"></div>
+        <div id="rc-status" class="rc-status"></div>
+      </div>
+
+      <div id="warnings"></div>
+
+      <details id="details" class="details">
+        <summary>다른 경로와 세부 시간</summary>
+        <div id="order-compare" class="notice plain"></div>
+        <div id="routes"></div>
+        <button id="btn-reset-progress" class="btn secondary">건넌 횡단보도 기록 지우기 (처음부터)</button>
+      </details>
+    </main>
+  </section>
+
+  <!-- ② 설정 (톱니바퀴) -->
+  <section id="screen-settings" class="screen" hidden>
+    <main>
+      <div id="settings-welcome" class="notice warn" hidden>
+        처음 한 번만: <b>비밀 코드</b>와 <b>평소 속도</b>를 넣어 주세요.
+      </div>
+
+      <!-- 비밀 코드 -->
       <div class="card">
-        <div class="label">내 걷는 속도</div>
-        <div id="speed-summary" class="speed-big">미설정</div>
-        <div id="speed-source" class="muted"></div>
-        <button id="btn-open-settings" class="btn secondary">속도 설정</button>
+        <h2>비밀 코드</h2>
+        <p class="muted">실시간 신호를 받을 때 씁니다. 이 휴대폰에만 저장돼요.</p>
+        <input id="code-input" type="password" autocomplete="off" autocapitalize="off" spellcheck="false"
+               placeholder="비밀 코드" />
+        <button id="btn-code-save" class="btn primary">저장</button>
+        <div id="code-msg" class="notice" hidden></div>
       </div>
 
-      <h2>어디로 갈까요?</h2>
-      <p class="muted">버튼을 누르는 지금이 출발 시각이에요.</p>
-      <div id="destination-buttons"></div>
-    </section>
-
-    <!-- ② 설정: 걷는 속도 -->
-    <section id="screen-settings" class="screen" hidden>
-      <h2>내 걷는 속도 설정</h2>
-
-      <div class="tabs" role="tablist">
-        <button class="tab active" data-tab="gps" role="tab">GPS로 측정</button>
-        <button class="tab" data-tab="manual" role="tab">직접 입력</button>
-      </div>
-
-      <!-- (a) GPS 측정 -->
-      <div id="tab-gps" class="card">
-        <p>“측정 시작”을 누르고 평소처럼 <b>약 1분</b> 걸은 뒤 “끝”을 누르세요.
-           2~3번 측정하면 평균을 저장할 수 있어요.</p>
-        <div id="gps-live" class="gps-live" hidden>
-          <div><span class="label">경과</span> <b id="gps-time">0초</b></div>
-          <div><span class="label">거리</span> <b id="gps-dist">0 m</b></div>
-          <div><span class="label">GPS 정확도</span> <b id="gps-acc">-</b></div>
+      <!-- 속도 2개 -->
+      <div class="card">
+        <h2>걷는 속도</h2>
+        <div class="speed-row">
+          <div>
+            <div class="label">평소 속도</div>
+            <div id="sp-normal" class="speed-big">미설정</div>
+            <div id="sp-normal-src" class="muted small"></div>
+          </div>
+          <div class="speed-btns">
+            <button class="btn small-btn" data-measure="normal" data-mode="gps">GPS 측정</button>
+            <button class="btn small-btn secondary" data-measure="normal" data-mode="manual">직접 입력</button>
+          </div>
         </div>
-        <button id="btn-gps-start" class="btn primary">측정 시작</button>
-        <button id="btn-gps-stop" class="btn danger" hidden>끝</button>
-        <div id="gps-msg" class="notice" hidden></div>
-
-        <ol id="gps-list" class="gps-list"></ol>
-        <button id="btn-gps-save" class="btn primary" disabled>평균 저장</button>
-        <button id="btn-gps-reset" class="btn secondary" hidden>측정 기록 지우기</button>
+        <div class="speed-row">
+          <div>
+            <div class="label">빠른 걸음 속도 <span class="muted small">(뛰지 않고 빠르게)</span></div>
+            <div id="sp-fast" class="speed-big">미설정</div>
+            <div id="sp-fast-src" class="muted small"></div>
+          </div>
+          <div class="speed-btns">
+            <button class="btn small-btn" data-measure="fast" data-mode="gps">GPS 측정</button>
+            <button class="btn small-btn secondary" data-measure="fast" data-mode="manual">직접 입력</button>
+          </div>
+        </div>
       </div>
 
-      <!-- (b) 직접 입력 -->
-      <div id="tab-manual" class="card" hidden>
-        <label for="manual-kmh" class="label">속도 (km/h, 2~8)</label>
-        <input id="manual-kmh" type="number" inputmode="decimal" min="2" max="8" step="0.1" placeholder="예: 4.5" />
-        <p class="muted">보통 걸음은 약 4~5km/h</p>
-        <button id="btn-manual-save" class="btn primary">저장</button>
-        <div id="manual-msg" class="notice" hidden></div>
-      </div>
-    </section>
+      <!-- 측정 / 입력 패널 -->
+      <div id="measure-panel" class="card measure" hidden>
+        <h2 id="mp-title">평소 속도</h2>
+        <div id="mp-fast-note" class="notice warn big-note" hidden>뛰지 말고 빠르게 걸어 주세요.</div>
 
-    <!-- ③ 결과 -->
-    <section id="screen-result" class="screen" hidden>
-      <div class="card compact">
-        <div><span class="label">도착지</span> <b id="res-dest"></b></div>
-        <div><span class="label">출발</span> <b id="res-depart"></b> <span class="muted">(KST)</span></div>
-        <div><span class="label">내 속도</span> <b id="res-speed"></b></div>
+        <div id="mp-gps">
+          <p>“측정 시작”을 누르고 <b>약 1분</b> 걸은 뒤 “끝”을 누르세요. 2~3번 측정하면 평균을 저장해요.</p>
+          <div id="gps-live" class="gps-live" hidden>
+            <div><span class="label">경과</span> <b id="gps-time">0초</b></div>
+            <div><span class="label">거리</span> <b id="gps-dist">0 m</b></div>
+            <div><span class="label">정확도</span> <b id="gps-acc">-</b></div>
+          </div>
+          <button id="btn-gps-start" class="btn primary">측정 시작</button>
+          <button id="btn-gps-stop" class="btn danger" hidden>끝</button>
+          <ol id="gps-list" class="gps-list"></ol>
+          <button id="btn-gps-save" class="btn primary" disabled>평균 저장</button>
+          <button id="btn-gps-reset" class="btn secondary" hidden>측정 기록 지우기</button>
+        </div>
+
+        <div id="mp-manual" hidden>
+          <label for="manual-kmh" class="label">속도 (km/h, 2~8)</label>
+          <input id="manual-kmh" type="number" inputmode="decimal" min="2" max="8" step="0.1" placeholder="예: 4.5" />
+          <p id="manual-hint" class="muted">보통 걸음은 약 4~5km/h</p>
+          <button id="btn-manual-save" class="btn primary">저장</button>
+        </div>
+
+        <div id="mp-msg" class="notice" hidden></div>
+        <button id="btn-mp-close" class="btn secondary">닫기</button>
       </div>
-      <div id="res-warnings"></div>
-      <div id="res-routes"></div>
-      <button id="btn-recalc" class="btn primary">지금 출발로 다시 계산</button>
-    </section>
-  </main>
+
+      <!-- 안내 시작 거리 -->
+      <div class="card">
+        <h2>안내 시작 거리</h2>
+        <p class="muted">다음 횡단보도까지 이 거리 안에 들어오면 “빨리 / 천천히” 안내를 시작해요.</p>
+        <input id="guide-m" type="number" inputmode="numeric" min="30" max="300" step="10" />
+        <button id="btn-guide-save" class="btn primary">저장</button>
+        <div id="guide-msg" class="notice" hidden></div>
+      </div>
+
+      <button id="btn-settings-done" class="btn primary">완료</button>
+    </main>
+  </section>
 
   <footer id="data-info" class="muted small"></footer>
 
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+          integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
   <script src="config.js"></script>
   <script src="calc.js"></script>
   <script src="app.js"></script>
