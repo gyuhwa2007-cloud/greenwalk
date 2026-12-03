@@ -24,10 +24,11 @@ function safeEqual(a, b) {
   return crypto.timingSafeEqual(ha, hb);
 }
 
-function send(res, status, body, cache) {
+/** 모든 응답은 공유 캐시(CDN)·브라우저 어디에도 저장하지 않음 */
+function send(res, status, body) {
   res.statusCode = status;
   res.setHeader("Content-Type", "application/json; charset=utf-8");
-  res.setHeader("Cache-Control", cache || "no-store");
+  res.setHeader("Cache-Control", "private, no-store");
   res.end(JSON.stringify(body));
 }
 
@@ -79,9 +80,8 @@ module.exports = async function handler(req, res) {
     return send(res, 502, { error: "신호 정보를 가져오지 못했습니다." });
   }
 
-  res.setHeader("Vary", "X-Access-Code");
   return send(res, 200, {
     serverNow: Date.now(),
     signals: results.map((r) => (r.ok ? r.data : { id: r.id, error: "unavailable" })),
-  }, "s-maxage=2");
+  });
 };
