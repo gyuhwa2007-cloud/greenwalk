@@ -1,6 +1,11 @@
 # 비밀 값 (T-Data 인증키, 비밀 코드) — 절대 커밋하지 않음
 .env*
 
+# 원본 데이터·큰 파일 (T-Data 내려받기 zip, csv, 지도 설정 파일)
+*.zip
+*.csv
+*.customization
+
 # Vercel / Node
 .vercel
 node_modules/
