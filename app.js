@@ -16,6 +16,7 @@
     code: "greenwalk.accessCode",
     guideM: "greenwalk.guideStartM",
     usage: "greenwalk.apiCalls",      // { date: "YYYY-MM-DD"(KST), count } — 오늘 T-Data 호출 수
+    history: "greenwalk.signalHistory", // 관측한 주기·초록·위상 (교차로:방향:요일:시간대)
   };
   const GPS_MAX_ACCURACY_M = 30;   // 측정·건넘 판단에 쓰는 최소 정확도
   const GPS_USE_ACCURACY_M = 60;   // 남은 거리 계산에 쓰는 최소 정확도
@@ -51,10 +52,13 @@
   // ───────────────────────── 상태 (메모리에만) ─────────────────────────
   const S = {
     table: null,
-    live: {},              // id → { observedAt, peds }
+    sig: {},               // "id:DIR" → 관측 기록(track): 기준점·연속 검증 수·감응식 여부 (calc.updateTrack)
+    unknownSig: {},        // "id:DIR" → 마지막으로 "꺼짐/알 수 없음" 상태를 받은 시각(ms)
+    hist: loadHistory(),   // 요일·시간대별 관측 기록 (localStorage)
     clockOffsetMs: 0,
     api: { status: "idle", badCode: null },
-    poll: { ids: [], key: "", lastAt: 0, inflight: false, idle: false, quotaBlocked: false },
+    // nextDue: 교차로별 다음 확인 시각, bootstrap: 앱을 열 때 경로의 모든 교차로를 한 번 부르기
+    poll: { ids: [], nextDue: {}, inflight: false, idle: false, quotaBlocked: false, bootstrap: true },
     samples: [],           // 최근 5분 위치 기록 (제자리 판단용, 저장하지 않음)
     pos: null,             // { lat, lon, acc, t } — 저장하지 않음
     gpsError: "",
@@ -148,8 +152,22 @@
     $("code-input").value = "";
     $("code-input").placeholder = loadCode() ? "저장됨 · 바꾸려면 새로 입력" : "비밀 코드";
     $("guide-m").value = loadGuideM();
+    $("history-count").textContent = `${Object.keys(S.hist).length}개`;
     updateQuotaUi();
   }
+
+  // 관측 기록 내보내기 (JSON 파일 내려받기)
+  $("btn-export-history").addEventListener("click", () => {
+    const data = C.buildHistoryExport(S.hist, Date.now());
+    const blob = new Blob([JSON.stringify(data, null, 1)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `greenwalk-signal-history-${C.kstDateString(Date.now())}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
 
   /** 설정의 "오늘 호출 수: N / 1000" 과 화면 위 한도 표시 */
   function updateQuotaUi() {
@@ -342,30 +360,90 @@
     renderGpsList();
   });
 
-  // ───────────────────────── 실시간 신호 (필요할 때만, 10초마다) ─────────────────────────
+  // ───────────────────────── 실시간 신호 (필요할 때만) ─────────────────────────
   /**
    * 호출 조건 (T-Data 호출 횟수 줄이기):
    *  - 결과·안내 화면(메인)이 보이고 휴대폰 화면이 켜져 있을 때만 (설정 화면·백그라운드에서는 안 부름)
-   *  - 필요한 교차로만: 걷는 중(GPS 위치 있음)엔 추천 경로의 다음 횡단보도 교차로 하나,
+   *  - 앱을 열 때(또는 10분 넘게 꺼져 있다 다시 볼 때) 경로의 모든 교차로를 한 번 불러 기준점을 먼저 잡음
+   *  - 그다음엔 필요한 교차로만: 걷는 중(GPS 위치 있음)엔 추천 경로의 다음 횡단보도 교차로 하나,
    *    결과 보기(GPS 없음)엔 남은 경로들의 교차로 — calc.js signalIdsToPoll
-   *  - POLL_INTERVAL_MS(10초)마다. 필요한 교차로가 바뀌면(횡단보도를 건너는 등) 바로 한 번
-   *  - 사이 시간에는 받은 잔여시간을 1초씩 줄여 보여 줌 (tick)
-   *  - 오늘 호출 수가 900회를 넘게 되면 그날은 그만 (예상값만)
+   *  - 교차로마다 간격: 기본 10초, 이어서 계산이 3번 연속 맞은 교차로는 60초 (틀리면 다시 10초)
+   *  - 사이 시간에는 기준점으로 1초씩 이어서 계산해 보여 줌 (tick)
+   *  - 오늘 호출 수가 900회를 넘게 되면 그날은 그만 (이어서 계산 / 예상값만)
    *  - GPS 로 5분 동안 30m 안에만 있었으면 쉼, 다시 움직이면 다시 시작
    */
   function maybePoll() {
-    const ids = S.poll.ids;
-    S.poll.idle = C.isStationary(S.samples, Date.now(),
+    const now = Date.now();
+    S.poll.idle = C.isStationary(S.samples, now,
       { windowMs: CFG.IDLE_WINDOW_MS, radiusM: CFG.IDLE_RADIUS_M });
-    S.poll.quotaBlocked = !C.canCallApi(usageToday(), Math.max(1, ids.length), CFG.DAILY_CALL_STOP);
-    if (document.hidden || $("screen-main").hidden || !ids.length || S.poll.inflight) return;
-    if (S.poll.idle || S.poll.quotaBlocked) return;
-    const key = ids.join(",");
-    if (key === S.poll.key && Date.now() - S.poll.lastAt < CFG.POLL_INTERVAL_MS) return;
-    S.poll.key = key;
-    S.poll.lastAt = Date.now();
+    let ids;
+    if (S.poll.bootstrap) {
+      ids = IDS.slice();
+    } else {
+      ids = S.poll.ids.filter((id) => now >= (S.poll.nextDue[id] || 0));
+    }
+    S.poll.quotaBlocked = !C.canCallApi(usageToday(),
+      Math.max(1, ids.length || S.poll.ids.length), CFG.DAILY_CALL_STOP);
+    if (document.hidden || $("screen-main").hidden || S.poll.inflight) return;
+    if (!ids.length || S.poll.quotaBlocked) return;
+    if (!S.poll.bootstrap && S.poll.idle) return;
+    S.poll.bootstrap = false;
+    for (const id of ids) S.poll.nextDue[id] = now + CFG.POLL_INTERVAL_MS; // 응답 뒤 다시 정함
     S.poll.inflight = true;
     pollSignals(ids).finally(() => { S.poll.inflight = false; });
+  }
+
+  /** 교차로 하나의 다음 확인 간격 (확인할 방향들이 모두 3번 연속 맞았으면 60초) */
+  function intervalForId(id) {
+    const dirs = [...new Set(CW_KEYS.filter((k) => Number(CFG.crosswalks[k].crosswalk_id) === Number(id))
+      .map((k) => CFG.crosswalks[k].direction))];
+    const streaks = dirs.map((d) => {
+      const tr = S.sig[C.liveKey(id, d)];
+      return tr && tr.anchor ? tr.streak || 0 : 0;
+    });
+    return C.pollIntervalFor(streaks, { streakNeeded: CFG.VERIFY_STREAK,
+      fastMs: CFG.POLL_INTERVAL_MS, slowMs: CFG.POLL_VERIFIED_INTERVAL_MS });
+  }
+
+  // ── 관측 기록 (localStorage) ──
+  function loadHistory() {
+    try { return JSON.parse(localStorage.getItem(KEYS.history)) || {}; } catch { return {}; }
+  }
+  function saveHistory() {
+    try { localStorage.setItem(KEYS.history, JSON.stringify(S.hist)); } catch { /* 저장 공간 부족 등은 무시 */ }
+  }
+
+  /** 주기·초록 길이 힌트: 그 요일·시간대 관측 기록 → 신호표(가까운 시간대라도) */
+  function baseParams(id, dir, dow, hour) {
+    const h = C.historyParams(S.hist, id, dir, dow, hour);
+    if (h && !h.actuated) return h;
+    const t = S.table ? C.getSignalParams(S.table, id, dir, hour) : null;
+    return t ? t.params : null;
+  }
+
+  /** /api/signal 응답 하나를 관측 기록에 반영: 기준점 만들기/검증, 주기 계산, 요일·시간대 기록 저장 */
+  function ingestSignal(s, nowMs, nowSod) {
+    const dow = C.kstDow(nowMs);
+    const t = Number.isFinite(s.observedAt) && s.observedAt > 0 ? s.observedAt : nowMs;
+    let changed = false;
+    for (const [dir, p] of Object.entries(s.peds || {})) {
+      const k = C.liveKey(s.id, dir);
+      if (!((p.state === "green" || p.state === "red") && p.remainingSec != null)) {
+        S.unknownSig[k] = nowMs;
+        continue;
+      }
+      delete S.unknownSig[k];
+      const hour = C.hourOf(nowSod - (nowMs - t) / 1000);
+      const obs = { t, state: p.state, remaining: p.remainingSec };
+      const tr = C.updateTrack(S.sig[k], obs, baseParams(s.id, dir, dow, hour));
+      S.sig[k] = tr;
+      const entry = C.historyEntryFromTrack(tr, nowMs, nowSod);
+      if (entry && tr.lastObsAt === t) {
+        S.hist = C.recordHistory(S.hist, C.historyKey(s.id, dir, dow, hour), entry, nowMs);
+        changed = true;
+      }
+    }
+    if (changed) saveHistory();
   }
 
   // ── 오늘 호출 수 (localStorage, KST 날짜별) ──
@@ -408,9 +486,12 @@
         const off = body.serverNow + age * 1000 - (t0 + t1) / 2;
         S.clockOffsetMs = Math.abs(off) > 3000 ? off : 0;
       }
+      const nowMs = Date.now() + S.clockOffsetMs;
+      const nowSod = C.kstSecondsOfDay(new Date(nowMs));
       for (const s of body.signals || []) {
-        if (s && !s.error && s.peds) S.live[s.id] = { observedAt: s.observedAt, peds: s.peds };
+        if (s && !s.error && s.peds) ingestSignal(s, nowMs, nowSod);
       }
+      for (const id of ids) S.poll.nextDue[id] = Date.now() + intervalForId(id);
       S.api.status = "ok";
     } catch {
       // 서버까지 갔는지 알 수 없으므로 한도 계산에는 보수적으로 셈
@@ -419,24 +500,47 @@
     }
   }
 
-  /** 지금 쓸 수 있는(LIVE_MAX_AGE_SEC 20초 이내) 실시간 값 → 계산용 { "id:DIR": {sod, state, remaining} } */
-  function currentLive(nowMs, nowSod) {
-    const byKey = {};
-    const unknownKeys = new Set();
-    for (const [id, v] of Object.entries(S.live)) {
-      if (!v.observedAt) continue;
-      const age = Math.max(0, (nowMs - v.observedAt) / 1000);
-      if (age > CFG.LIVE_MAX_AGE_SEC) continue;
-      for (const [dir, p] of Object.entries(v.peds)) {
-        const k = C.liveKey(id, dir);
-        if ((p.state === "green" || p.state === "red") && p.remainingSec != null) {
-          byKey[k] = { sod: nowSod - age, state: p.state, remaining: p.remainingSec };
-        } else {
-          unknownKeys.add(k);
-        }
-      }
+  /**
+   * 지금 시각 기준 신호 모델 모음 (교차로·방향별, 매초 새로 만듦)
+   *  실시간(20초 이내) → 이어서 계산(기준점, 최대 60분) → 관측 기록(요일·시간대) → 신호표(그 요일·시간대) → 정보 없음
+   */
+  function signalModels(nowMs, nowSod) {
+    const dow = C.kstDow(nowMs);
+    const cache = {};
+    function modelFor(id, dir) {
+      const k = C.liveKey(id, dir);
+      if (k in cache) return cache[k];
+      const tr = S.sig[k];
+      const fixedActuated = CW_KEYS.some((key) => {
+        const cw = CFG.crosswalks[key];
+        return Number(cw.crosswalk_id) === Number(id) && cw.direction === dir && cw.actuated;
+      });
+      const actuated = fixedActuated || !!(tr && tr.actuated);
+      const chain = actuated ? null : C.chainFromTrack(tr, nowMs, nowSod, {
+        table: S.table, id, dir, freshSec: CFG.LIVE_MAX_AGE_SEC, maxSec: CFG.ANCHOR_MAX_SEC });
+      cache[k] = C.makeSignalModel(S.table, id, dir, null, {
+        strict: true, chain, actuated, dow,
+        history: (h) => C.historyParams(S.hist, id, dir, dow, h),
+      });
+      return cache[k];
     }
-    return { byKey, unknownKeys };
+    function unknownNow(id, dir) {
+      const t = S.unknownSig[C.liveKey(id, dir)];
+      return !!t && nowMs - t <= CFG.LIVE_MAX_AGE_SEC * 1000;
+    }
+    return { modelFor, unknownNow };
+  }
+
+  /** 신호 정보 출처 → 짧은 글 */
+  function sourceLabel(st, long) {
+    if (!st || st.source === "none") return long ? "신호 정보 없음" : "정보 없음";
+    if (st.source === "live") return "실시간";
+    if (st.source === "chain") {
+      const m = Math.max(1, Math.round((st.baseAgeSec || 0) / 60));
+      return long ? `이어서 계산(${m}분 전 기준)` : `이어서·${m}분 전`;
+    }
+    if (st.source === "history") return long ? "예상(내 기록)" : "예상·기록";
+    return long ? "예상(신호표)" : "예상";
   }
 
   // ───────────────────────── GPS (걷는 중) ─────────────────────────
@@ -546,29 +650,35 @@
     }
   }
 
-  /** 횡단보도 하나의 지금 신호: 색, 남은 초, 실시간/예상 */
-  function signalNow(key, nowSod, live) {
+  /** 횡단보도 하나의 지금 신호: 색, 남은 초, 출처(실시간 / 이어서 / 예상 / 정보 없음) */
+  function signalNow(key, nowSod, M) {
     const cw = CFG.crosswalks[key];
-    const lk = C.liveKey(cw.crosswalk_id, cw.direction);
-    const lv = live.byKey[lk] || null;
-    if (!lv && live.unknownKeys.has(lk)) return { tone: "gray", sec: "—", src: "실시간" };
-    const model = S.table ? C.makeSignalModel(S.table, cw.crosswalk_id, cw.direction, lv) : null;
+    const model = S.table ? M.modelFor(cw.crosswalk_id, cw.direction) : null;
     const st = model ? model.stateAt(nowSod) : null;
-    if (!st) return { tone: "gray", sec: "?", src: "정보 없음" };
+    if (!st || st.source === "none") {
+      // 기록 없는 시간대·감응식: 남은 초를 보여 주지 않음
+      if (M.unknownNow(cw.crosswalk_id, cw.direction)) return { tone: "gray", sec: "—", src: "실시간", noinfo: true };
+      return { tone: "gray", sec: "신호", src: "정보 없음", noinfo: true };
+    }
     const sec = st.isGreen ? st.remaining : st.nextGreenStart - nowSod;
     return {
       tone: st.isGreen ? "green" : "red",
       sec: Math.max(0, Math.ceil(sec - 1e-6)),
-      src: st.source === "live" ? "실시간" : "예상",
+      src: sourceLabel(st, false),
+      source: st.source,
     };
   }
 
-  function updateMarkers(nowSod, live, routeKeys) {
-    if (!S.map) return;
+  function updateMarkers(nowSod, M, routeKeys) {
+    const counts = { live: 0, chain: 0 };
     for (const key of CW_KEYS) {
-      const s = signalNow(key, nowSod, live);
+      const s = signalNow(key, nowSod, M);
+      if (s.source === "live") counts.live++;
+      if (s.source === "chain") counts.chain++;
+      if (!S.map) continue;
       const on = routeKeys.has(key) ? " on-route" : "";
-      const html = `<div class="sig ${s.tone}${on}"><span class="sec">${s.sec}</span><span class="src">${s.src}</span></div>`;
+      const small = s.noinfo ? " noinfo" : "";
+      const html = `<div class="sig ${s.tone}${on}${small}"><span class="sec">${s.sec}</span><span class="src">${s.src}</span></div>`;
       const m = S.markers[key];
       if (m.html !== html) {
         m.html = html;
@@ -578,6 +688,7 @@
         }));
       }
     }
+    return counts;
   }
 
   function updateLines(results, bestId) {
@@ -599,9 +710,9 @@
   }
 
   // ───────────────────────── 계산 + 그리기 (1초마다) ─────────────────────────
-  function computeAll(nowSod, live, sp) {
+  function computeAll(nowSod, M, sp) {
     const pos = usablePos();
-    const opts = { marginSec: CFG.SAFETY_MARGIN_SEC, live: live.byKey };
+    const opts = { marginSec: CFG.SAFETY_MARGIN_SEC, modelFor: M.modelFor };
     return C.sortResults(ROUTES.map((route) => {
       const rem = C.remainingRoute(route, S.passed, pos, CFG.church, CFG.GPS_DISTANCE_FACTOR);
       if (rem.invalid) {
@@ -627,7 +738,7 @@
   }
 
   /** 지금 해야 할 안내 (빨리 / 천천히 / 그대로) */
-  function guidanceFor(best, nowSod, live, sp) {
+  function guidanceFor(best, nowSod, M, sp) {
     const rem = best.rem;
     const next = best.steps.find((s) => s.type === "crosswalk");
     const D = rem.distanceToNext;
@@ -644,16 +755,15 @@
       return { kind: "far", tone: "gray", text: "평소처럼 걸어가세요",
         sub: `${next.short}까지 약 ${Math.round(D)} m · ${guideM} m 안에서 신호 안내 시작` };
     }
-    const model = C.makeSignalModel(S.table, next.crosswalkId, next.direction,
-      live.byKey[C.liveKey(next.crosswalkId, next.direction)] || null);
-    if (!model) return { kind: "unknown", tone: "gray", text: "평소대로 가세요", sub: "이 횡단보도 신호 정보가 없어요" };
+    const model = M.modelFor(next.crosswalkId, next.direction);
+    if (!model) return { kind: "noinfo", tone: "gray", text: "신호 정보 없음 – 신호 보고 건너세요", sub: next.short };
     const g = C.speedGuidance({
       model, nowSod, distance_m: D, length_m: next.length,
       normalMps: sp.normal.mps, fastMps: sp.fast ? sp.fast.mps : null,
       marginSec: CFG.SAFETY_MARGIN_SEC,
     });
     g.sub = `${next.short}까지 약 ${Math.round(D)} m`;
-    if (!sp.fast && g.kind !== "keep") g.sub += " · 빠른 걸음 속도를 설정하면 ‘조금 빨리’ 안내도 해요";
+    if (!sp.fast && g.kind !== "keep" && g.kind !== "noinfo") g.sub += " · 빠른 걸음 속도를 설정하면 ‘조금 빨리’ 안내도 해요";
     return g;
   }
 
@@ -662,36 +772,39 @@
     if (!S.table || $("screen-main").hidden) return;
     const nowMs = Date.now() + S.clockOffsetMs;
     const nowSod = C.kstSecondsOfDay(new Date(nowMs));
-    const live = currentLive(nowMs, nowSod);
-    const liveCount = Object.keys(live.byKey).length;
-
-    const badge = $("live-badge");
-    setText(badge, liveCount ? "실시간" : "예상");
-    badge.className = "live-badge " + (liveCount ? "green" : "gray");
+    const M = signalModels(nowMs, nowSod);
 
     const sp = loadSpeeds();
     if (!sp.normal) {
       S.poll.ids = [];
-      updateMarkers(nowSod, live, new Set());
+      updateBadge(updateMarkers(nowSod, M, new Set()));
       setText($("rc-headline"), "평소 속도를 먼저 설정해 주세요 (오른쪽 위 ⚙)");
       setText($("rc-guide"), "");
       return;
     }
 
-    const results = computeAll(nowSod, live, sp);
+    const results = computeAll(nowSod, M, sp);
     const best = pickBest(results, nowMs);
     // 다음 실시간 요청에 필요한 교차로 (걷는 중 = GPS 위치가 잡혀 있음)
     S.poll.ids = C.signalIdsToPoll(results, best, !!usablePos());
     maybePoll();
     const routeKeys = new Set(best ? best.steps.filter((s) => s.type === "crosswalk").map((s) => s.key) : []);
-    updateMarkers(nowSod, live, routeKeys);
+    updateBadge(updateMarkers(nowSod, M, routeKeys));
     updateLines(results, best ? best.route.id : null);
-    renderCard(best, results, nowSod, nowMs, live, sp);
+    renderCard(best, results, nowSod, nowMs, M, sp);
     renderWarnings(results);
     renderDetails(results, best);
   }
 
-  function renderCard(best, results, nowSod, nowMs, live, sp) {
+  /** 위쪽 표시: 실시간 / 이어서 / 예상 */
+  function updateBadge(counts) {
+    const badge = $("live-badge");
+    const text = counts.live ? "실시간" : counts.chain ? "이어서 계산" : "예상";
+    setText(badge, text);
+    badge.className = "live-badge " + (counts.live || counts.chain ? "green" : "gray");
+  }
+
+  function renderCard(best, results, nowSod, nowMs, M, sp) {
     const card = $("result-card");
     if (!best) {
       card.className = "result-card gray";
@@ -704,13 +817,13 @@
     const next = best.steps.find((s) => s.type === "crosswalk");
     const gKey = best.route.id + ":" + (next ? next.key : "end");
     if (gKey !== S.guideKey) { S.guide = null; S.guideKey = gKey; }
-    S.guide = C.stabilizeGuidance(S.guide, guidanceFor(best, nowSod, live, sp), nowMs,
+    S.guide = C.stabilizeGuidance(S.guide, guidanceFor(best, nowSod, M, sp), nowMs,
       { holdMs: CFG.GUIDE_HOLD_MS });
     const g = S.guide.shown;
 
     card.className = "result-card " + g.tone;
     setHtml($("rc-headline"),
-      `지금 출발 → <b>${esc(best.route.name)}</b> · <span class="arrive">${C.formatHM(best.arriveSod)} 도착</span>`);
+      `지금 출발 → <b>${esc(best.route.name)}</b> · <span class="arrive">${best.unreliable ? "약 " : ""}${C.formatHM(best.arriveSod)} 도착</span>`);
     setText($("rc-guide"), g.text);
     setText($("rc-guide-sub"), g.sub || "");
 
@@ -724,11 +837,12 @@
     setText($("rc-order"), order);
 
     const n = best.steps.filter((s) => s.type === "crosswalk");
-    const liveN = n.filter((s) => s.source === "live").length;
+    const cnt = (src) => n.filter((s) => s.source === src).length;
+    const parts = [["live", "실시간"], ["chain", "이어서 계산"], ["history", "예상(기록)"], ["table", "예상"], ["none", "정보 없음"]]
+      .map(([k, label]) => (cnt(k) ? `${label} ${cnt(k)}곳` : "")).filter(Boolean).join(" / ");
     const pos = usablePos();
     setText($("rc-status"),
-      `총 ${C.formatDuration(best.totalSec)} · 신호 대기 ${C.formatDuration(best.totalWait)} · ` +
-      `신호 ${liveN ? `실시간 ${liveN}곳` : ""}${liveN && n.length - liveN ? " / " : ""}${n.length - liveN ? `예상 ${n.length - liveN}곳` : ""}` +
+      `총 ${C.formatDuration(best.totalSec)} · 신호 대기 ${C.formatDuration(best.totalWait)} · 신호 ${parts}` +
       ` · ${pos ? `GPS ±${Math.round(pos.acc)} m` : "GPS 없음"}`);
   }
 
@@ -743,10 +857,11 @@
     } else if (S.poll.idle) {
       w.push(["plain", "5분 동안 거의 움직이지 않아 실시간 요청을 쉬고 있어요. 움직이면 다시 시작해요. (지금은 <b>예상</b> 신호)"]);
     } else if (st === "error") {
-      w.push(["warn", "실시간 신호를 받지 못했어요. <b>예상</b> 신호(신호표)로 계산해요."]);
+      w.push(["warn", "실시간 신호를 받지 못했어요. 마지막 기준점으로 <b>이어서 계산</b>하거나 <b>예상</b> 신호로 계산해요."]);
     }
-    if (results.some((r) => r.ok && r.estimated)) {
-      w.push(["warn", "일부 횡단보도는 이 시간대 기록이 없어 가까운 시간대 값을 썼어요 (<b>신호 데이터 추정</b>)."]);
+    if (results.some((r) => r.ok && r.unreliable)) {
+      w.push(["warn", "일부 횡단보도는 이 요일·시간대 신호 정보가 없거나 감응식이에요 – <b>신호 보고 건너세요</b>. " +
+        "도착 시각은 평균 대기 시간으로 어림한 값(약)이에요."]);
     }
     if (S.passed.length) {
       const names = S.passed.map((k) => esc(CFG.crosswalks[k].short)).join(", ");
@@ -785,9 +900,19 @@
     if (s.arrivalState.isGreen && !s.missedShortGreen) state = '<span class="tag green">초록불 · 바로 건넘</span>';
     else if (s.missedShortGreen) state = `<span class="tag red">초록 ${Math.floor(s.arrivalState.remaining)}초 남음 · 다음 신호</span>`;
     else state = '<span class="tag red">빨간불</span>';
-    const src = s.source === "live" ? '<span class="tag live">실시간</span>' : '<span class="tag est">예상</span>';
+    if (s.unreliable) {
+      return `<li>
+      <div class="xw-name">🚦 ${esc(s.label)} <span class="tag est">신호 정보 없음</span>
+        <span class="muted small">(${esc(s.crosswalkId)} ${esc(s.direction)})</span></div>
+      <div class="kv"><span>도착 예상</span><b>${C.formatClock(s.arrive)}</b></div>
+      <div class="kv"><b>신호 정보 없음 – 신호 보고 건너세요</b></div>
+      <div class="kv muted small"><span>대기 시간은 평균으로 어림: 약 ${C.formatDuration(s.wait)}</span></div>
+    </li>`;
+    }
+    const label = sourceLabel({ source: s.source, baseAgeSec: s.baseAgeSec }, true);
+    const src = `<span class="tag ${s.source === "live" || s.source === "chain" ? "live" : "est"}">${label}</span>`;
     return `<li>
-      <div class="xw-name">🚦 ${esc(s.label)} ${src}${s.estimated ? '<span class="tag est">신호 데이터 추정</span>' : ""}
+      <div class="xw-name">🚦 ${esc(s.label)} ${src}
         <span class="muted small">(${esc(s.crosswalkId)} ${esc(s.direction)})</span></div>
       <div class="kv"><span>도착 예상</span><b>${C.formatClock(s.arrive)}</b></div>
       <div class="kv"><span>도착 시 신호</span>${state}</div>
@@ -820,5 +945,11 @@
 
   // 1초마다 화면 갱신. 실시간 요청은 tick 안의 maybePoll 이 필요할 때만 함
   setInterval(tick, 1000);
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) tick(); });
+  // 10분 넘게 꺼져 있다가 다시 보면 "앱을 연 것"으로 보고 모든 교차로를 한 번 불러 기준점을 다시 잡음
+  let hiddenAt = 0;
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) { hiddenAt = Date.now(); return; }
+    if (hiddenAt && Date.now() - hiddenAt >= 10 * 60 * 1000) S.poll.bootstrap = true;
+    tick();
+  });
 })();

@@ -1,6 +1,8 @@
 {
  "source": "T-Data 신호제어기 신호 및 잔여시간 정보, 2026-11-30(월) 기록",
  "day_type": "weekday(Monday) - 일요일 데이터로 교체 필요",
+ "days": ["mon"],
+ "days_note": "이 신호표를 쓰는 요일(sun~sat). 앱은 이 요일·정확한 시간대 기록만 예상값으로 보여 줌. 일요일 데이터로 바꾸면 [\"sun\"] 으로.",
  "how_to_use": "각 시간대에서 하루 중 초(seconds_of_day, KST)가 (seconds_of_day - phase_sec) % cycle_sec == 0 이 되는 순간 보행 초록불이 켜지고 green_sec 동안 유지된다(점멸 포함). 기록이 없는 시간대는 가장 가까운 시간대 값을 쓰거나 '데이터 없음'으로 표시.",
  "crosswalks": [
   {

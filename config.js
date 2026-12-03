@@ -128,7 +128,12 @@ window.GREENWALK_CONFIG = {
   GPS_DISTANCE_FACTOR: 1.2,      // GPS 직선거리 보정
   GUIDE_START_M_DEFAULT: 100,    // 안내 시작 거리 기본값 (설정에서 바꿀 수 있음)
   POLL_INTERVAL_MS: 10000,        // 실시간 신호 요청 간격 (그 사이에는 1초씩 줄여 표시)
-  LIVE_MAX_AGE_SEC: 20,          // 이보다 오래된 실시간 값은 버리고 신호표(예상) 사용
+  POLL_VERIFIED_INTERVAL_MS: 60000, // 이어서 계산이 3번 연속 맞은 교차로는 이 간격으로만 확인
+  VERIFY_STREAK: 3,              //   (틀리면 다시 POLL_INTERVAL_MS)
+  ANCHOR_MAX_SEC: 3600,          // 실시간 기준점으로 이어서 계산하는 최대 시간 (마지막 확인 뒤 60분)
+  // 감응식(주기가 들쭉날쭉한) 신호라고 미리 알고 있으면 crosswalks 의 항목에 actuated: true 를 넣으세요.
+  // (실시간 관측으로 들쭉날쭉함이 보이면 앱이 자동으로 감응식으로 판단합니다)
+  LIVE_MAX_AGE_SEC: 20,          // 이보다 오래된 실시간 값은 "실시간"이 아님 → 이어서 계산 / 예상
   DAILY_CALL_LIMIT: 1000,        // T-Data 개발 계정 하루 한도 (설정 화면 표시용)
   DAILY_CALL_STOP: 900,          // 오늘 호출 수가 이 값을 넘게 되면 그날은 실시간 요청 중단 → 예상값
   IDLE_WINDOW_MS: 5 * 60 * 1000, // 이 시간 동안

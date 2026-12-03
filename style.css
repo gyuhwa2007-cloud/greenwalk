@@ -182,6 +182,7 @@ input:focus { outline: 3px solid var(--green); border-color: var(--green); }
 .sig.on-route { outline: 3px solid var(--route); }
 .sig .sec { font-size: 21px; }
 .sig .src { font-size: 11px; font-weight: 800; opacity: .95; }
+.sig.noinfo .sec { font-size: 13px; }   /* 신호 정보 없음: 남은 초 대신 글자 */
 .church-icon { background: none; border: none; font-size: 26px; text-align: center; }
 
 footer { max-width: 560px; margin: 0 auto; padding: 8px 16px 24px; }

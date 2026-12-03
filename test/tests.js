@@ -248,6 +248,139 @@
     const pr = C.pruneSamples([at(0, 0), at(1, 0), at(7, 0), at(8, 0)], base0 + 8 * M, 5 * M);
     check("위치 기록 정리: 5분 밖은 1개만 남김", pr.length === 3 && pr[0].t === base0 + 1 * M, J(pr.map((s) => (s.t - base0) / M)));
 
+    // ════════════════ B. 예상 모드 신뢰도 (엄격한 신호표) ════════════════
+    const stable = {
+      days: ["mon"],
+      crosswalks: [
+        { id: 30, directions: { P: { "07": { cycle_sec: 100, green_sec: 30, phase_sec: 0 },
+                                     "08": { cycle_sec: 120, green_sec: 30, phase_sec: 0 } } } },
+      ],
+    };
+    check("요일: 신호표 days 에 있는 요일만", C.tableCoversDay(stable, "mon") && !C.tableCoversDay(stable, "sun") &&
+      C.tableCoversDay({ crosswalks: [] }, "sun"));
+    check("KST 요일: 2026-11-30 07:00 KST = 월요일", C.kstDow(Date.UTC(2026, 10, 29, 22, 0)) === "mon" &&
+      C.kstDow(Date.UTC(2026, 11, 5, 15, 0)) === "sun");
+    let sm1 = C.makeSignalModel(stable, 30, "P", null, { strict: true, dow: "mon" });
+    let st1 = sm1.stateAt(H7 + 10);
+    check("엄격: 그 요일·시간대 기록 있음 → 숫자 + 예상(신호표)", st1.source === "table" && st1.reliable && st1.isGreen && near(st1.remaining, 20), J(st1));
+    st1 = sm1.stateAt(9 * 3600 + 10);
+    check("엄격: 기록 없는 시간대(9시) → 정보 없음 (가까운 시간대로 대신하지 않음)", st1.source === "none" && !st1.reliable, J(st1));
+    sm1 = C.makeSignalModel(stable, 30, "P", null, { strict: true, dow: "sun" });
+    check("엄격: 다른 요일(일요일) → 정보 없음", sm1.stateAt(H7 + 10).source === "none");
+    sm1 = C.makeSignalModel(stable, 30, "P", null, { strict: true, dow: "mon", actuated: true });
+    check("엄격: 감응식 → 정보 없음", sm1.stateAt(H7 + 10).source === "none");
+    sm1 = C.makeSignalModel(stable, 30, "P", null, { strict: true, dow: "mon",
+      history: (h) => (h === 7 ? { cycle_sec: 100, green_sec: 30, phase_sec: 50 } : null) });
+    st1 = sm1.stateAt(H7 + 55);
+    check("엄격: 내 관측 기록이 신호표보다 먼저", st1.source === "history" && st1.isGreen && near(st1.remaining, 25), J(st1));
+    sm1 = C.makeSignalModel(stable, 30, "P", null, { strict: true, dow: "mon", history: () => ({ actuated: true }) });
+    check("엄격: 기록에 감응식 표시 → 정보 없음", sm1.stateAt(H7 + 10).source === "none");
+    check("평균 대기: 주기 150·초록 30 → 48초", near(C.expectedWait({ cycle_sec: 150, green_sec: 30 }), 48));
+    const noTab = { crosswalks: [] };
+    const routeNone = { id: "N", name: "정보 없음 경로", segments: [
+      { type: "walk", label: "출발→횡단", distance_m: 100 },
+      { type: "crosswalk", label: "횡단", crosswalk_id: 99, direction: "Q", length_m: 10 },
+      { type: "walk", label: "→교회", distance_m: 50 }] };
+    const mfNone = (id, dir) => C.makeSignalModel(noTab, id, dir, null, { strict: true, dow: "mon" });
+    rr = C.computeRoute(routeNone, noTab, 1, H7, { marginSec: 5, modelFor: mfNone });
+    check("정보 없음: 경로는 평균 대기(48초)로 어림, unreliable 표시",
+      rr.ok && rr.unreliable && rr.steps[1].unreliable && rr.steps[1].source === "none" && near(rr.steps[1].wait, 48) && near(rr.totalSec, 208), J(rr.steps[1]));
+    let gB = C.speedGuidance({ model: mfNone(99, "Q"), nowSod: H7, distance_m: 50, length_m: 10,
+      normalMps: 1, fastMps: 1.5, marginSec: 5 });
+    check("정보 없음: 빨리/천천히 안내 안 함 → '신호 정보 없음 – 신호 보고 건너세요'",
+      gB.kind === "noinfo" && gB.text === "신호 정보 없음 – 신호 보고 건너세요" && gB.tone === "gray", J(gB));
+    gB = C.speedGuidance({ model: C.makeSignalModel(stable, 30, "P", null, { strict: true, dow: "mon" }),
+      nowSod: 8 * 3600 + 3590, distance_m: 100, length_m: 5, normalMps: 1, fastMps: 1.5, marginSec: 5 });
+    check("정보 없음: 도착 시점(09:01)이 기록 없는 시간대면 안내 안 함", gB.kind === "noinfo", J(gB));
+    gB = C.speedGuidance({ model: C.makeSignalModel(stable, 30, "P", null, { strict: true, dow: "mon" }),
+      nowSod: H7 + 10, distance_m: 5, length_m: 5, normalMps: 1, fastMps: 1.5, marginSec: 5 });
+    check("기록 있는 시간대는 안내함 (그대로 가세요)", gB.kind === "keep", J(gB));
+
+    // ════════════════ C. 실시간 기준점으로 이어서 계산 ════════════════
+    const T0 = Date.UTC(2026, 10, 29, 22, 0, 0);        // 2026-11-30(월) 07:00:00 KST
+    const S0 = 7 * 3600;
+    const sodOf = (ms) => S0 + (ms - T0) / 1000;
+    const base100 = { cycle_sec: 100, green_sec: 30 };
+    const red = (tSec, rem) => ({ t: T0 + tSec * 1000, state: "red", remaining: rem });
+    const grn = (tSec, rem) => ({ t: T0 + tSec * 1000, state: "green", remaining: rem });
+
+    check("관측 → 사건: 빨간불 10초 남음 = 10초 뒤 초록 시작, 초록 5초 남음 = 5초 뒤 초록 끝",
+      J(C.obsEvent(red(0, 10))) === J({ kind: "start", at: T0 + 10000 }) && C.obsEvent(grn(0, 5)).kind === "end");
+    let tk = C.updateTrack(null, red(0, 10), base100);
+    check("기준점 만들기: 첫 관측 → created, 기준 = 다음 초록 시작",
+      tk.lastResult === "created" && tk.anchor.ref === T0 + 10000 && tk.anchor.cycle === 100 && tk.streak === 0, J(tk.anchor));
+    check("기준점 예측: 기준 + 주기 × n (10초 + 100×3 + 5초 → 초록 25초 남음)",
+      (function () { const p = C.predictAnchor(tk.anchor, T0 + (10 + 300 + 5) * 1000); return p.isGreen && near(p.remaining, 25); })());
+    const same = C.updateTrack(tk, red(0, 10), base100);
+    check("같은 관측(같은 시각)이 또 오면 무시 (검증 수 안 늘어남)", same.streak === 0 && same.lastResult === "created");
+    tk = C.updateTrack(tk, red(60, 51), base100);       // 다음 초록 111초: 기준(10 + 100) 과 1초 차이
+    check("검증: 1초 차이 → 기준점 유지, 연속 1", tk.lastResult === "kept" && near(tk.lastDiffSec, 1) && tk.streak === 1 && tk.anchor.ref === T0 + 10000, J({ r: tk.lastResult, d: tk.lastDiffSec }));
+    check("주기 계산: 초록 시작을 두 번 봄 → 실제 주기 101초", tk.cycleMeasured && near(tk.anchor.cycle, 101), J(tk.anchor));
+    tk = C.updateTrack(tk, grn(115, 29), base100);      // 초록 끝 144초 → 초록 33초 (111~144)
+    check("초록 시간 계산: 시작 111초 ~ 끝 144초 → 33초, 연속 2", tk.greenMeasured && near(tk.anchor.green, 33) && tk.streak === 2, J(tk.anchor));
+    tk = C.updateTrack(tk, red(160, 52), base100);      // 다음 초록 212 = 10 + 101×2
+    check("검증 3번 연속 맞음", tk.lastResult === "kept" && tk.streak === 3, J({ r: tk.lastResult, d: tk.lastDiffSec, s: tk.streak }));
+    check("확인 간격: 3번 연속 맞으면 60초, 아니면 10초",
+      C.pollIntervalFor([tk.streak]) === 60000 && C.pollIntervalFor([3, 2]) === 10000 && C.pollIntervalFor([]) === 10000 &&
+      C.pollIntervalFor([5, 4, 3, 3]) === 60000);
+    const tkKeep = C.updateTrack(tk, red(250, 64), base100);  // 다음 초록 314: 기준 313 과 1초 → 유지
+    check("검증: 2초 이내(1초) → 유지", tkKeep.lastResult === "kept" && tkKeep.streak === 4);
+    const tkEdge = C.updateTrack(tk, red(250, 65), base100);  // 315: 2초 차이 → 유지(경계)
+    check("검증: 정확히 2초 → 유지", tkEdge.lastResult === "kept", J(tkEdge.lastDiffSec));
+    const tkReset = C.updateTrack(tk, red(250, 68), base100); // 318: 5초 차이 → 버리고 새로
+    check("검증: 2초 넘음(5초) → 기준점 버리고 새로, 연속 0, 다시 10초 간격",
+      tkReset.lastResult === "reset" && tkReset.streak === 0 && tkReset.anchor.ref === T0 + 318000 &&
+      tkReset.starts.length === 1 && C.pollIntervalFor([tkReset.streak]) === 10000, J({ r: tkReset.lastResult, a: tkReset.anchor }));
+
+    // 이어서 계산 (chain)
+    let ch = C.chainFromTrack(tk, T0 + 165000, sodOf(T0 + 165000), { freshSec: 20 });
+    check("이어서 계산: 마지막 관측 5초 전 → 실시간", ch && ch.fresh && near(ch.ageSec, 5), J(ch));
+    let chm = C.makeSignalModel(stable, 30, "P", null, { strict: true, dow: "mon", chain: ch });
+    st1 = chm.stateAt(sodOf(T0 + 165000));            // 212초 초록 시작까지 47초
+    check("실시간 모델: 다음 초록까지 47초", st1.source === "live" && !st1.isGreen && near(st1.nextGreenStart - sodOf(T0 + 165000), 47), J(st1));
+    const later = T0 + (160 + 300) * 1000;            // 마지막 확인 5분 뒤 (실시간 끊김)
+    ch = C.chainFromTrack(tk, later, sodOf(later), { freshSec: 20 });
+    chm = C.makeSignalModel(stable, 30, "P", null, { strict: true, dow: "mon", chain: ch });
+    st1 = chm.stateAt(sodOf(later));                  // 460초: 초록 시작 414(=10+101×4), 33초 → 447 끝 → 빨간불, 다음 515
+    check("끊긴 뒤 이어서 계산(5분 전 기준): 기준 + 주기 × n", st1.source === "chain" && near(st1.baseAgeSec, 300) &&
+      !st1.isGreen && near(st1.nextGreenStart - sodOf(later), 55), J(st1));
+    ch = C.chainFromTrack(tk, T0 + (160 + 3601) * 1000, sodOf(T0 + (160 + 3601) * 1000), { freshSec: 20 });
+    check("이어서 계산: 60분 넘으면 끝", ch === null);
+    const tkAt7 = C.updateTrack(null, { t: T0 + 3000 * 1000, state: "red", remaining: 10 }, base100); // 07:50
+    ch = C.chainFromTrack(tkAt7, T0 + 3005 * 1000, sodOf(T0 + 3005 * 1000), { table: stable, id: 30, dir: "P", freshSec: 20 });
+    check("이어서 계산: 신호표 주기가 바뀌는 08:00 에서 끊음", ch && near(ch.untilSod, 8 * 3600), J(ch && ch.untilSod));
+    check("주기 바뀌는 정시 찾기", C.cycleChangeBetween(stable, 30, "P", H7 + 10, H7 + 7200) === 8 * 3600 &&
+      C.cycleChangeBetween(stable, 30, "P", H7 + 10, H7 + 1000) === null);
+
+    // 감응식
+    let tka = null;
+    for (const [ts, rem] of [[0, 10], [60, 50], [150, 75], [250, 67]]) {  // 시작 10, 110, 225, 317 → 간격 100, 115, 92
+      tka = C.updateTrack(tka, red(ts, rem), null);
+    }
+    check("감응식: 주기가 들쭉날쭉(100·115·92초) 또는 기준점이 자꾸 어긋남 → 이어서 계산 안 함",
+      tka.actuated && C.chainFromTrack(tka, T0 + 260000, sodOf(T0 + 260000), {}) === null, J({ s: tka.starts.map((x) => (x - T0) / 1000), a: tka.actuated }));
+    check("주기 추정: 놓친 주기(200초 간격)는 힌트 주기로 나눠 맞춤",
+      near(C.estimateCycle([0, 200000, 300000], 100).cycle, 100) && !C.estimateCycle([0, 200000, 300000], 100).irregular);
+
+    // 관측 기록 (요일·시간대)
+    const nowH = T0 + 170000;
+    const entry = C.historyEntryFromTrack(tk, nowH, sodOf(nowH));
+    check("기록: 실제 주기를 쟀으면 주기·초록·위상 저장",
+      entry && near(entry.cycle_sec, 101) && near(entry.green_sec, 33) && near(entry.phase_sec, C.mod(S0 + 10, 101), 0.1), J(entry));
+    check("기록: 주기를 아직 못 쟀으면 저장 안 함", C.historyEntryFromTrack(C.updateTrack(null, red(0, 10), base100), T0, S0) === null);
+    let hist = C.recordHistory({}, C.historyKey(30, "P", "mon", 7), entry, nowH);
+    hist = C.recordHistory(hist, C.historyKey(30, "P", "mon", 7), entry, nowH + 1000);
+    check("기록: 키 = 교차로:방향:요일:시간대, 같은 칸은 samples +1",
+      Object.keys(hist).join() === "30:P:mon:07" && hist["30:P:mon:07"].samples === 2);
+    const hp = C.historyParams(hist, 30, "P", "mon", 7);
+    sm1 = C.makeSignalModel(stable, 30, "P", null, { strict: true, dow: "mon", history: (h) => C.historyParams(hist, 30, "P", "mon", h) });
+    check("기록: 실시간이 없을 때 신호표보다 기록 먼저", hp && near(hp.cycle_sec, 101) && sm1.stateAt(H7 + 30).source === "history");
+    check("기록: 다른 요일 칸은 없음", C.historyParams(hist, 30, "P", "sun", 7) === null);
+    check("기록: 감응식이면 감응식 표시로 저장", C.historyEntryFromTrack(tka, T0, S0).actuated === true);
+    const ex = C.buildHistoryExport(hist, nowH);
+    check("기록 내보내기(JSON): records 포함, 문자열로 바뀜", ex.app === "GreenWalk" && ex.records["30:P:mon:07"] &&
+      JSON.parse(JSON.stringify(ex)).records["30:P:mon:07"].samples === 2);
+
     // ════════════════ 실시간 값 + 신호표 ════════════════
     const base = { cycle_sec: 100, green_sec: 30, phase_sec: 0 };
     let lp = C.liveAdjustedParams(base, { sod: 1000, state: "red", remaining: 20 });
@@ -297,7 +430,7 @@
 
     // "뛰세요"가 절대 나오지 않는지: 여러 시각·거리·속도 조합 전부 확인
     let bad = null, cnt = 0, overFast = null;
-    const kinds = new Set(["keep", "faster", "slower", "wait", "unknown"]);
+    const kinds = new Set(["keep", "faster", "slower", "wait", "unknown", "noinfo"]);
     for (let off = 0; off < 200; off += 1) {
       for (let D = 0; D <= 160; D += 7) {
         for (const vf of [null, 1.2, 1.5, 2.2]) {
