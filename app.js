@@ -15,6 +15,7 @@
     oldSpeed: "greenwalk.speed",      // 1번째 버전 저장값 (평소 속도로 옮김)
     code: "greenwalk.accessCode",
     guideM: "greenwalk.guideStartM",
+    usage: "greenwalk.apiCalls",      // { date: "YYYY-MM-DD"(KST), count } — 오늘 T-Data 호출 수
   };
   const GPS_MAX_ACCURACY_M = 30;   // 측정·건넘 판단에 쓰는 최소 정확도
   const GPS_USE_ACCURACY_M = 60;   // 남은 거리 계산에 쓰는 최소 정확도
@@ -53,7 +54,8 @@
     live: {},              // id → { observedAt, peds }
     clockOffsetMs: 0,
     api: { status: "idle", badCode: null },
-    poll: { ids: [], key: "", lastAt: 0, inflight: false },
+    poll: { ids: [], key: "", lastAt: 0, inflight: false, idle: false, quotaBlocked: false },
+    samples: [],           // 최근 5분 위치 기록 (제자리 판단용, 저장하지 않음)
     pos: null,             // { lat, lon, acc, t } — 저장하지 않음
     gpsError: "",
     passed: [],            // 건넌 횡단보도 키
@@ -146,6 +148,14 @@
     $("code-input").value = "";
     $("code-input").placeholder = loadCode() ? "저장됨 · 바꾸려면 새로 입력" : "비밀 코드";
     $("guide-m").value = loadGuideM();
+    updateQuotaUi();
+  }
+
+  /** 설정의 "오늘 호출 수: N / 1000" 과 화면 위 한도 표시 */
+  function updateQuotaUi() {
+    const n = usageToday();
+    setText($("usage-count"), `${n} / ${CFG.DAILY_CALL_LIMIT}`);
+    $("quota-banner").hidden = !(S.poll.quotaBlocked || !C.canCallApi(n, 1, CFG.DAILY_CALL_STOP));
   }
 
   // 비밀 코드
@@ -162,7 +172,9 @@
     renderSettings();
     // 코드 확인은 교차로 하나만 (호출 줄이기)
     pollSignals(S.poll.ids.length ? S.poll.ids.slice(0, 1) : IDS.slice(0, 1)).then(() => {
-      if (S.api.status === "unauthorized") showMsg($("code-msg"), "비밀 코드가 맞지 않아요. 다시 확인해 주세요.", "error");
+      updateQuotaUi();
+      if (S.poll.quotaBlocked) showMsg($("code-msg"), "저장했어요. 오늘 실시간 한도를 거의 다 써서 확인은 내일 돼요.", "warn");
+      else if (S.api.status === "unauthorized") showMsg($("code-msg"), "비밀 코드가 맞지 않아요. 다시 확인해 주세요.", "error");
       else if (S.api.status === "ok") showMsg($("code-msg"), "확인했어요. 실시간 신호를 받고 있어요.", "ok");
       else showMsg($("code-msg"), "저장했어요. (지금은 실시간 서버에 연결되지 않아 예상값을 써요)", "warn");
     });
@@ -338,10 +350,16 @@
    *    결과 보기(GPS 없음)엔 남은 경로들의 교차로 — calc.js signalIdsToPoll
    *  - POLL_INTERVAL_MS(10초)마다. 필요한 교차로가 바뀌면(횡단보도를 건너는 등) 바로 한 번
    *  - 사이 시간에는 받은 잔여시간을 1초씩 줄여 보여 줌 (tick)
+   *  - 오늘 호출 수가 900회를 넘게 되면 그날은 그만 (예상값만)
+   *  - GPS 로 5분 동안 30m 안에만 있었으면 쉼, 다시 움직이면 다시 시작
    */
   function maybePoll() {
     const ids = S.poll.ids;
+    S.poll.idle = C.isStationary(S.samples, Date.now(),
+      { windowMs: CFG.IDLE_WINDOW_MS, radiusM: CFG.IDLE_RADIUS_M });
+    S.poll.quotaBlocked = !C.canCallApi(usageToday(), Math.max(1, ids.length), CFG.DAILY_CALL_STOP);
     if (document.hidden || $("screen-main").hidden || !ids.length || S.poll.inflight) return;
+    if (S.poll.idle || S.poll.quotaBlocked) return;
     const key = ids.join(",");
     if (key === S.poll.key && Date.now() - S.poll.lastAt < CFG.POLL_INTERVAL_MS) return;
     S.poll.key = key;
@@ -350,17 +368,37 @@
     pollSignals(ids).finally(() => { S.poll.inflight = false; });
   }
 
+  // ── 오늘 호출 수 (localStorage, KST 날짜별) ──
+  function loadUsage() {
+    try { return JSON.parse(localStorage.getItem(KEYS.usage)); } catch { return null; }
+  }
+  function usageToday() {
+    return C.countForDate(loadUsage(), C.kstDateString(Date.now()));
+  }
+  function addUsage(n) {
+    const rec = C.addCallCount(loadUsage(), C.kstDateString(Date.now()), n);
+    localStorage.setItem(KEYS.usage, JSON.stringify(rec));
+  }
+  function setUsageToStop() {
+    const today = usageToday();
+    if (today < CFG.DAILY_CALL_STOP) addUsage(CFG.DAILY_CALL_STOP - today);
+  }
+
   async function pollSignals(ids) {
     const code = loadCode();
     if (!code) { S.api.status = "nocode"; return; }
     if (S.api.status === "unauthorized" && S.api.badCode === code) return; // 틀린 코드로 계속 요청하지 않음
     if (!ids || !ids.length) return;
+    if (!C.canCallApi(usageToday(), ids.length, CFG.DAILY_CALL_STOP)) { S.poll.quotaBlocked = true; return; }
     const t0 = Date.now();
     try {
       const res = await fetch(`${CFG.signalApiUrl}?ids=${ids.join(",")}`, {
         headers: { "X-Access-Code": code }, cache: "no-store",
       });
       const t1 = Date.now();
+      // 서버가 T-Data 를 부른 응답(200, 502)만 셈: 교차로 1곳 = 1회
+      if (res.status === 200 || res.status === 502) addUsage(ids.length);
+      if (res.status === 429) { setUsageToStop(); S.poll.quotaBlocked = true; S.api.status = "error"; return; }
       if (res.status === 401) { S.api.status = "unauthorized"; S.api.badCode = code; return; }
       if (!res.ok) { S.api.status = "error"; return; }
       const body = await res.json();
@@ -375,11 +413,13 @@
       }
       S.api.status = "ok";
     } catch {
+      // 서버까지 갔는지 알 수 없으므로 한도 계산에는 보수적으로 셈
+      addUsage(ids.length);
       S.api.status = "error";
     }
   }
 
-  /** 지금 쓸 수 있는(15초 이내) 실시간 값 → 계산용 { "id:DIR": {sod, state, remaining} } */
+  /** 지금 쓸 수 있는(LIVE_MAX_AGE_SEC 20초 이내) 실시간 값 → 계산용 { "id:DIR": {sod, state, remaining} } */
   function currentLive(nowMs, nowSod) {
     const byKey = {};
     const unknownKeys = new Set();
@@ -413,6 +453,11 @@
     S.pos = { lat, lon, acc, t: Date.now() };
     S.gpsError = "";
     drawMe(lat, lon, acc);
+    // 제자리 판단용 위치 기록 (메모리에만, 5분치)
+    if (acc <= 100) {
+      S.samples.push({ t: S.pos.t, lat, lon });
+      S.samples = C.pruneSamples(S.samples, S.pos.t, CFG.IDLE_WINDOW_MS);
+    }
     if (acc > GPS_MAX_ACCURACY_M) return;
     // 횡단보도를 건넜는지 확인 (아직 유효한 경로의 "다음 횡단보도"일 때만 인정)
     const nextKeys = new Set();
@@ -613,6 +658,7 @@
   }
 
   function tick() {
+    updateQuotaUi();
     if (!S.table || $("screen-main").hidden) return;
     const nowMs = Date.now() + S.clockOffsetMs;
     const nowSod = C.kstSecondsOfDay(new Date(nowMs));
@@ -692,7 +738,13 @@
     const st = S.api.status;
     if (st === "nocode") w.push(["warn", "비밀 코드가 없어 <b>예상</b> 신호만 써요. 오른쪽 위 ⚙ 에서 입력하세요."]);
     if (st === "unauthorized") w.push(["error", "비밀 코드가 맞지 않아요. 오른쪽 위 ⚙ 에서 바꿔 주세요. (지금은 예상 신호)"]);
-    if (st === "error") w.push(["warn", "실시간 신호를 받지 못했어요. <b>예상</b> 신호(신호표)로 계산해요."]);
+    if (S.poll.quotaBlocked) {
+      // 화면 위 띠로 이미 알림 — 오류 문구는 띄우지 않음
+    } else if (S.poll.idle) {
+      w.push(["plain", "5분 동안 거의 움직이지 않아 실시간 요청을 쉬고 있어요. 움직이면 다시 시작해요. (지금은 <b>예상</b> 신호)"]);
+    } else if (st === "error") {
+      w.push(["warn", "실시간 신호를 받지 못했어요. <b>예상</b> 신호(신호표)로 계산해요."]);
+    }
     if (results.some((r) => r.ok && r.estimated)) {
       w.push(["warn", "일부 횡단보도는 이 시간대 기록이 없어 가까운 시간대 값을 썼어요 (<b>신호 데이터 추정</b>)."]);
     }

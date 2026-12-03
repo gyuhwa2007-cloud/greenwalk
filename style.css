@@ -50,6 +50,13 @@ body {
 .live-badge.green { color: var(--green); }
 .live-badge.gray { color: var(--gray); }
 
+.quota-banner {
+  position: sticky; top: 64px; z-index: 999;
+  background: var(--gray); color: #fff; text-align: center;
+  font-size: 14px; font-weight: 700; padding: 4px 8px;
+}
+.usage-row { margin-top: 14px; font-size: 19px; }
+
 /* ── 지도 ── */
 .map { height: 42vh; min-height: 260px; max-height: 460px; width: 100%; background: #dde3e0; }
 

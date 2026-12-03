@@ -16,6 +16,7 @@
     <span id="live-badge" class="live-badge gray">예상</span>
     <button id="btn-settings" class="icon-btn gear" aria-label="설정">⚙</button>
   </header>
+  <div id="quota-banner" class="quota-banner" hidden>오늘 실시간 한도 거의 다 씀 → 예상값 사용</div>
 
   <!-- ① 메인: 지도 + 큰 결과 카드 -->
   <section id="screen-main" class="screen">
@@ -58,6 +59,8 @@
                placeholder="비밀 코드" />
         <button id="btn-code-save" class="btn primary">저장</button>
         <div id="code-msg" class="notice" hidden></div>
+        <div class="usage-row">오늘 호출 수: <b id="usage-count">0 / 1000</b></div>
+        <p class="muted small">이 휴대폰에서 T-Data 를 부른 횟수예요(교차로 1곳 = 1회). 900회를 넘게 되면 그날은 예상값만 써요.</p>
       </div>
 
       <!-- 속도 2개 -->

@@ -219,6 +219,35 @@
       table, 1, H7, { marginSec: 5 });
     check("요청 교차로: 건넌 뒤에는 남은 횡단보도만", C.signalIdsToPoll(afterW, afterW[0], false).join(",") === "20");
 
+    // ════════════════ 하루 호출 한도 ════════════════
+    check("KST 날짜: UTC 14:59 → 같은 날, 15:00 → 다음 날",
+      C.kstDateString(Date.UTC(2026, 11, 3, 14, 59)) === "2026-12-03" && C.kstDateString(Date.UTC(2026, 11, 3, 15, 0)) === "2026-12-04");
+    let rec = null;
+    rec = C.addCallCount(rec, "2026-12-03", 3);
+    rec = C.addCallCount(rec, "2026-12-03", 1);
+    check("호출 수: 교차로 수만큼 더함 (3 + 1 = 4)", C.countForDate(rec, "2026-12-03") === 4, J(rec));
+    rec = C.addCallCount(rec, "2026-12-04", 2);
+    check("호출 수: 날짜가 바뀌면 0부터", rec.date === "2026-12-04" && rec.count === 2 && C.countForDate(rec, "2026-12-03") === 0);
+    check("호출 수: 기록 없음/깨짐 → 0", C.countForDate(null, "2026-12-03") === 0 && C.countForDate({ date: "2026-12-03", count: "x" }, "2026-12-03") === 0);
+    check("한도: 897 + 3 = 900 → 허용", C.canCallApi(897, 3, 900));
+    check("한도: 898 + 3 = 901 → 그만 (900 넘음)", !C.canCallApi(898, 3, 900));
+    check("한도: 900 + 1 → 그만", !C.canCallApi(900, 1, 900) && C.canCallApi(899, 1, 900));
+
+    // ════════════════ 제자리 판단 (5분, 30m) ════════════════
+    const M = 60000, base0 = 1000000, lat0 = 37.548, lon0 = 126.836;
+    const at = (min, northM) => ({ t: base0 + min * M, lat: lat0 + northM / 111320, lon: lon0 });
+    let smp = [0, 1, 2, 3, 4, 5].map((mn) => at(mn, mn % 2 ? 10 : 0));   // 5분 동안 10m 안에서 흔들림
+    check("제자리: 5분 동안 30m 안 → 쉼", C.isStationary(smp, base0 + 5 * M, { windowMs: 5 * M, radiusM: 30 }));
+    check("제자리: 아직 5분이 안 됨 → 계속 부름", !C.isStationary(smp.slice(0, 4), base0 + 3 * M, { windowMs: 5 * M, radiusM: 30 }));
+    check("제자리: 다시 40m 움직이면 → 바로 다시 부름",
+      !C.isStationary(smp.concat([at(5.1, 40)]), base0 + 5.1 * M, { windowMs: 5 * M, radiusM: 30 }));
+    const walkS = [0, 1, 2, 3, 4, 5].map((mn) => at(mn, mn * 60));          // 1분에 60m 걷기
+    check("제자리: 걷는 중이면 → 계속 부름", !C.isStationary(walkS, base0 + 5 * M, { windowMs: 5 * M, radiusM: 30 }));
+    check("제자리: 5분 넘게 새 위치가 없으면(안 움직임) → 쉼", C.isStationary([at(0, 0)], base0 + 6 * M, { windowMs: 5 * M, radiusM: 30 }));
+    check("제자리: 위치 기록이 전혀 없으면 → 판단 안 함(계속 부름)", !C.isStationary([], base0, { windowMs: 5 * M, radiusM: 30 }));
+    const pr = C.pruneSamples([at(0, 0), at(1, 0), at(7, 0), at(8, 0)], base0 + 8 * M, 5 * M);
+    check("위치 기록 정리: 5분 밖은 1개만 남김", pr.length === 3 && pr[0].t === base0 + 1 * M, J(pr.map((s) => (s.t - base0) / M)));
+
     // ════════════════ 실시간 값 + 신호표 ════════════════
     const base = { cycle_sec: 100, green_sec: 30, phase_sec: 0 };
     let lp = C.liveAdjustedParams(base, { sod: 1000, state: "red", remaining: 20 });
@@ -352,6 +381,9 @@
         CFG.crosswalks.daiso.lat === 37.54949 && CFG.crosswalks.daiso.lon === 126.8363497 &&
         CFG.church.lat === 37.5459669 && CFG.church.lon === 126.83657);
       check("config: 실시간 요청 간격 10초", CFG.POLL_INTERVAL_MS === 10000);
+      check("config: 실시간 유지 기준 20초", CFG.LIVE_MAX_AGE_SEC === 20);
+      check("config: 하루 한도 1000, 900에서 멈춤, 제자리 5분·30m",
+        CFG.DAILY_CALL_LIMIT === 1000 && CFG.DAILY_CALL_STOP === 900 && CFG.IDLE_WINDOW_MS === 300000 && CFG.IDLE_RADIUS_M === 30);
       // 실제 config 로 0m 구간이 있어도 계산됨 (B-1: 북쪽 강서로 → 동쪽 옆길 0m)
       const realTable = { crosswalks: [{ id: 1179, directions: {
         ET: { "07": { cycle_sec: 160, green_sec: 36, phase_sec: 6.7 } },

@@ -128,7 +128,11 @@ window.GREENWALK_CONFIG = {
   GPS_DISTANCE_FACTOR: 1.2,      // GPS 직선거리 보정
   GUIDE_START_M_DEFAULT: 100,    // 안내 시작 거리 기본값 (설정에서 바꿀 수 있음)
   POLL_INTERVAL_MS: 10000,        // 실시간 신호 요청 간격 (그 사이에는 1초씩 줄여 표시)
-  LIVE_MAX_AGE_SEC: 15,          // 이보다 오래된 실시간 값은 버리고 신호표(예상) 사용
+  LIVE_MAX_AGE_SEC: 20,          // 이보다 오래된 실시간 값은 버리고 신호표(예상) 사용
+  DAILY_CALL_LIMIT: 1000,        // T-Data 개발 계정 하루 한도 (설정 화면 표시용)
+  DAILY_CALL_STOP: 900,          // 오늘 호출 수가 이 값을 넘게 되면 그날은 실시간 요청 중단 → 예상값
+  IDLE_WINDOW_MS: 5 * 60 * 1000, // 이 시간 동안
+  IDLE_RADIUS_M: 30,             // 이 거리 안에만 있었으면 "제자리" → 실시간 요청 쉼 (움직이면 다시)
   GUIDE_HOLD_MS: 8000,           // 한 번 바꾼 안내는 최소 이 시간 유지
 
   // 걷는 속도 허용 범위 (km/h)

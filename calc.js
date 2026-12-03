@@ -471,6 +471,57 @@
     return [...ids].sort((a, b) => a - b);
   }
 
+  // ───────────────────────── 하루 호출 한도 (T-Data 개발 계정 1,000회/일) ─────────────────────────
+
+  /** 시각(ms) → KST 날짜 "YYYY-MM-DD" (한도는 날짜별로 셈) */
+  function kstDateString(ms) {
+    return new Date(ms + KST_OFFSET_SEC * 1000).toISOString().slice(0, 10);
+  }
+
+  /** 저장된 기록 { date, count } 에서 그 날짜의 호출 수 (날짜가 다르면 0) */
+  function countForDate(record, dateStr) {
+    return record && record.date === dateStr && Number.isFinite(record.count) ? record.count : 0;
+  }
+
+  /** 호출 수 더하기 (날짜가 바뀌었으면 0부터) → 새 기록 */
+  function addCallCount(record, dateStr, n) {
+    return { date: dateStr, count: countForDate(record, dateStr) + n };
+  }
+
+  /** 이번에 n 번 더 불러도 되는지: 더한 값이 stop(900)을 넘으면 안 됨 */
+  function canCallApi(count, n, stop) {
+    return count + n <= stop;
+  }
+
+  // ───────────────────────── 제자리에 있는지 (호출 쉬기) ─────────────────────────
+
+  /**
+   * 위치 기록 정리: windowMs(5분)보다 오래된 것은 버리되, 기간을 덮는지 알 수 있게 가장 최근의 오래된 1개는 남김.
+   * samples: [{ t, lat, lon }] (시간순)
+   */
+  function pruneSamples(samples, nowMs, windowMs) {
+    const w = windowMs || 300000;
+    const cut = nowMs - w;
+    let firstIn = samples.findIndex((s) => s.t >= cut);
+    if (firstIn === -1) firstIn = samples.length;
+    return samples.slice(Math.max(0, firstIn - 1));
+  }
+
+  /**
+   * windowMs(5분) 동안 radiusM(30m) 안에서만 있었으면 true.
+   * 기록이 5분을 덮지 못하면(아직 5분 안 지남) false. 최근 위치에서 30m 넘게 벗어난 점이 있으면 false
+   * → 다시 움직이는 순간 바로 false 가 되어 호출이 다시 시작됩니다.
+   * 휴대폰은 움직이지 않으면 새 위치를 안 줄 수도 있으므로, 5분 넘게 새 위치가 없어도 "제자리"로 봅니다.
+   */
+  function isStationary(samples, nowMs, opts) {
+    const w = (opts && opts.windowMs) || 300000;
+    const r = (opts && opts.radiusM) || 30;
+    const kept = pruneSamples(samples || [], nowMs, w);
+    if (kept.length < 1 || kept[0].t > nowMs - w) return false;
+    const last = kept[kept.length - 1];
+    return kept.every((s) => haversineMeters(s.lat, s.lon, last.lat, last.lon) <= r);
+  }
+
   // ───────────────────────── 걷는 중 "빨리 / 천천히" 안내 ─────────────────────────
 
   function roundUp1(x) { return Math.ceil(x * 10 - 1e-9) / 10; }
@@ -599,6 +650,7 @@
     crossingWithModel, findCrossing, liveKey,
     resolveRoutes, computeRoute, sortResults, computeAllRoutes, remainingRoute,
     orderSentence, compareOrders, orderCompareSentence, signalIdsToPoll,
+    kstDateString, countForDate, addCallCount, canCallApi, pruneSamples, isStationary,
     speedGuidance, stabilizeGuidance, localXY, updateCrossingTrack,
   };
 

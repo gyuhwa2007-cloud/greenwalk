@@ -17,6 +17,28 @@ const TDATA_URL =
   "https://t-data.seoul.go.kr/apig/apiman-gateway/tapi/v2xSignalPhaseTimingFusionCurrentInfo/1.0";
 const TIMEOUT_MS = 4000;
 
+/*
+ * T-Data 호출 수 세기 (개발 계정 하루 1,000회 한도, 900회에서 멈춤)
+ * - 교차로 1곳 = T-Data 1회. KST 날짜가 바뀌면 0부터.
+ * - 서버 메모리에만 있으므로 "이 서버 인스턴스" 안에서만 셉니다.
+ *   Vercel 은 함수가 다시 시작되거나 여러 개로 나뉘면 따로 세므로 전체 합계는 아닙니다.
+ *   (정확한 전체 합계는 Vercel KV 같은 저장소가 필요. 앱이 휴대폰에서도 따로 셈)
+ */
+const DAILY_CALL_STOP = 900;
+const usage = { date: "", count: 0 };
+
+function kstDate(ms) {
+  return new Date(ms + 9 * 3600 * 1000).toISOString().slice(0, 10);
+}
+/** n 회 부를 수 있으면 미리 세고 true, 900을 넘게 되면 false */
+function reserveCalls(n) {
+  const d = kstDate(Date.now());
+  if (usage.date !== d) { usage.date = d; usage.count = 0; }
+  if (usage.count + n > DAILY_CALL_STOP) return false;
+  usage.count += n;
+  return true;
+}
+
 /** 길이 차이로 정보가 새지 않게 해시끼리 비교 */
 function safeEqual(a, b) {
   const ha = crypto.createHash("sha256").update(String(a)).digest();
@@ -69,6 +91,12 @@ module.exports = async function handler(req, res) {
   const url = new URL(req.url, "http://localhost");
   const parsed = parseIds(url.searchParams.get("ids"));
   if (!parsed.ok) return send(res, 400, { error: parsed.error });
+
+  if (!reserveCalls(parsed.ids.length)) {
+    console.warn(`T-Data 오늘 호출 ${usage.count}회 (이 인스턴스) → 한도 보호로 중단`);
+    return send(res, 429, { error: "오늘 실시간 한도 거의 다 씀", quota: true });
+  }
+  console.log(`T-Data 호출 ${parsed.ids.length}회, 오늘 ${usage.count}회 (이 인스턴스, ${usage.date})`);
 
   const results = await Promise.all(parsed.ids.map((id) => fetchOne(id, apiKey)));
   const failed = results.filter((r) => !r.ok);
