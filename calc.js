@@ -451,6 +451,26 @@
       `${s1}부터 건너는 것보다 약 ${formatDuration(cmp.diffSec)} 빨라요.`;
   }
 
+  /**
+   * 실시간 신호를 불러올 교차로 id 목록 (T-Data 호출 횟수를 줄이기 위해 필요한 것만).
+   *  - 걷는 중(walking=true): 추천 경로의 "다음 횡단보도" 교차로 하나만
+   *  - 결과 보기: 아직 쓸 수 있는 경로들의 남은 횡단보도 교차로 전부(중복 제거)
+   *  - 남은 횡단보도가 없으면 빈 목록 → 호출하지 않음
+   * results: computeRoute 결과 목록(남은 경로 기준), best: 추천 결과
+   */
+  function signalIdsToPoll(results, best, walking) {
+    if (walking) {
+      const next = best && best.ok ? best.steps.find((s) => s.type === "crosswalk") : null;
+      return next ? [Number(next.crosswalkId)] : [];
+    }
+    const ids = new Set();
+    for (const r of results || []) {
+      if (!r.ok) continue;
+      for (const s of r.steps) if (s.type === "crosswalk") ids.add(Number(s.crosswalkId));
+    }
+    return [...ids].sort((a, b) => a - b);
+  }
+
   // ───────────────────────── 걷는 중 "빨리 / 천천히" 안내 ─────────────────────────
 
   function roundUp1(x) { return Math.ceil(x * 10 - 1e-9) / 10; }
@@ -578,7 +598,7 @@
     getSignalParams, signalStateAt, liveAdjustedParams, makeSignalModel,
     crossingWithModel, findCrossing, liveKey,
     resolveRoutes, computeRoute, sortResults, computeAllRoutes, remainingRoute,
-    orderSentence, compareOrders, orderCompareSentence,
+    orderSentence, compareOrders, orderCompareSentence, signalIdsToPoll,
     speedGuidance, stabilizeGuidance, localXY, updateCrossingTrack,
   };
 

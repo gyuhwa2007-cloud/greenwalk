@@ -197,6 +197,28 @@
     rem = C.remainingRoute(b2, ["w", "s"], tcfg.church, tcfg.church);
     check("남은 경로: 다 건넜으면 다음=도착지", !rem.invalid && rem.next === null && near(rem.distanceToNext, 0));
 
+    // ════════════════ 실시간 요청할 교차로 고르기 (호출 줄이기) ════════════════
+    const mixed = [
+      { ok: true, route: { id: "P" }, steps: [
+        { type: "walk" }, { type: "crosswalk", crosswalkId: 21179 }, { type: "walk" }, { type: "crosswalk", crosswalkId: 1179 }] },
+      { ok: true, route: { id: "Q" }, steps: [
+        { type: "crosswalk", crosswalkId: 1179 }, { type: "walk" }, { type: "crosswalk", crosswalkId: 915 }] },
+      { ok: false, route: { id: "R" }, invalid: true },
+    ];
+    check("요청 교차로: 결과 보기 → 남은 경로 교차로 전부(중복 제거·정렬)",
+      C.signalIdsToPoll(mixed, mixed[0], false).join(",") === "915,1179,21179", C.signalIdsToPoll(mixed, mixed[0], false).join(","));
+    check("요청 교차로: 걷는 중 → 추천 경로의 다음 횡단보도 교차로 하나만",
+      C.signalIdsToPoll(mixed, mixed[0], true).join(",") === "21179" && C.signalIdsToPoll(mixed, mixed[1], true).join(",") === "1179");
+    const doneRes = { ok: true, route: { id: "D" }, steps: [{ type: "walk" }] };
+    check("요청 교차로: 남은 횡단보도 없음 → 호출 안 함",
+      C.signalIdsToPoll([doneRes], doneRes, true).length === 0 && C.signalIdsToPoll([doneRes], doneRes, false).length === 0);
+    check("요청 교차로: 추천 경로 없음 → 걷는 중엔 호출 안 함", C.signalIdsToPoll(mixed, null, true).length === 0);
+    // 테스트 경로로: 서쪽 옆길(w)을 건넌 뒤에는 B-1 이 빠지고 B-2 의 남은 횡단보도(교차로 20)만
+    const afterW = C.computeAllRoutes(
+      troutes.map((rt) => C.remainingRoute(rt, ["w"], null, tcfg.church)).filter((x) => !x.invalid).map((x) => x.route),
+      table, 1, H7, { marginSec: 5 });
+    check("요청 교차로: 건넌 뒤에는 남은 횡단보도만", C.signalIdsToPoll(afterW, afterW[0], false).join(",") === "20");
+
     // ════════════════ 실시간 값 + 신호표 ════════════════
     const base = { cycle_sec: 100, green_sec: 30, phase_sec: 0 };
     let lp = C.liveAdjustedParams(base, { sod: 1000, state: "red", remaining: 20 });
@@ -316,7 +338,27 @@
         CFG.crosswalks.gangseoNorth.direction === m1179.gangseoNorth && CFG.crosswalks.sideWest.direction === m1179.sideWest &&
         CFG.crosswalks.gangseoSouth.direction === m1179.gangseoSouth && CFG.crosswalks.sideEast.direction === m1179.sideEast);
       check("config: 모든 횡단보도에 좌표·길이", Object.values(CFG.crosswalks).every((c) => Number.isFinite(c.lat) && Number.isFinite(c.lon) && c.length_m > 0));
-      check("config: 교회 좌표 있음, 예시 표시 유지", Number.isFinite(CFG.church.lat) && Number.isFinite(CFG.church.lon) && CFG.DISTANCES_ARE_EXAMPLES === true);
+      check("config: 교회 좌표 있음, 실제 거리 표시(DISTANCES_ARE_EXAMPLES=false)", Number.isFinite(CFG.church.lat) && Number.isFinite(CFG.church.lon) && CFG.DISTANCES_ARE_EXAMPLES === false);
+      const dists = (id) => routes.find((x) => x.id === id).segments.filter((s) => s.type === "walk").map((s) => s.distance_m).join(",");
+      check("config: 걷는 거리", dists("A") === "605,146,336" && dists("B-1") === "751,0,336" &&
+        dists("B-2") === "751,0,336" && dists("C") === "751,230,60",
+        ["A", "B-1", "B-2", "C"].map((id) => id + ":" + dists(id)).join(" "));
+      const L = (k) => CFG.crosswalks[k].length_m;
+      check("config: 횡단보도 길이", L("daiso") === 28 && L("gangseoNorth") === 28 && L("gangseoSouth") === 28 &&
+        L("sideWest") === 23 && L("sideEast") === 23 && L("church915") === 25);
+      check("config: 1179 횡단보도 4개 = 1179 교차로 좌표, 교회 = 915 좌표",
+        ["gangseoNorth", "gangseoSouth", "sideWest", "sideEast"].every((k) =>
+          CFG.crosswalks[k].lat === 37.5479585 && CFG.crosswalks[k].lon === 126.8363561) &&
+        CFG.crosswalks.daiso.lat === 37.54949 && CFG.crosswalks.daiso.lon === 126.8363497 &&
+        CFG.church.lat === 37.5459669 && CFG.church.lon === 126.83657);
+      check("config: 실시간 요청 간격 10초", CFG.POLL_INTERVAL_MS === 10000);
+      // 실제 config 로 0m 구간이 있어도 계산됨 (B-1: 북쪽 강서로 → 동쪽 옆길 0m)
+      const realTable = { crosswalks: [{ id: 1179, directions: {
+        ET: { "07": { cycle_sec: 160, green_sec: 36, phase_sec: 6.7 } },
+        ST: { "07": { cycle_sec: 160, green_sec: 30, phase_sec: 78.7 } } } }] };
+      const rb1 = C.computeRoute(routes.find((x) => x.id === "B-1"), realTable, 1.25, H7, { marginSec: 5 });
+      check("config: 0m 구간이 있는 B-1 계산됨, 두 번째 도착 = 첫 번째 건넌 직후",
+        rb1.ok && near(rb1.steps[3].arrive, rb1.steps[1].crossStart + 28 / 1.25), J(rb1.error || ""));
     }
 
     // ════════════════ /api/signal 간추리기 (가짜 T-Data 응답) ════════════════

@@ -53,6 +53,7 @@
     live: {},              // id → { observedAt, peds }
     clockOffsetMs: 0,
     api: { status: "idle", badCode: null },
+    poll: { ids: [], key: "", lastAt: 0, inflight: false },
     pos: null,             // { lat, lon, acc, t } — 저장하지 않음
     gpsError: "",
     passed: [],            // 건넌 횡단보도 키
@@ -159,7 +160,8 @@
     S.api.badCode = null;
     showMsg($("code-msg"), "저장했어요. 실시간 신호를 확인하는 중…", "ok");
     renderSettings();
-    pollSignals().then(() => {
+    // 코드 확인은 교차로 하나만 (호출 줄이기)
+    pollSignals(S.poll.ids.length ? S.poll.ids.slice(0, 1) : IDS.slice(0, 1)).then(() => {
       if (S.api.status === "unauthorized") showMsg($("code-msg"), "비밀 코드가 맞지 않아요. 다시 확인해 주세요.", "error");
       else if (S.api.status === "ok") showMsg($("code-msg"), "확인했어요. 실시간 신호를 받고 있어요.", "ok");
       else showMsg($("code-msg"), "저장했어요. (지금은 실시간 서버에 연결되지 않아 예상값을 써요)", "warn");
@@ -328,14 +330,34 @@
     renderGpsList();
   });
 
-  // ───────────────────────── 실시간 신호 (5초마다) ─────────────────────────
-  async function pollSignals() {
+  // ───────────────────────── 실시간 신호 (필요할 때만, 10초마다) ─────────────────────────
+  /**
+   * 호출 조건 (T-Data 호출 횟수 줄이기):
+   *  - 결과·안내 화면(메인)이 보이고 휴대폰 화면이 켜져 있을 때만 (설정 화면·백그라운드에서는 안 부름)
+   *  - 필요한 교차로만: 걷는 중(GPS 위치 있음)엔 추천 경로의 다음 횡단보도 교차로 하나,
+   *    결과 보기(GPS 없음)엔 남은 경로들의 교차로 — calc.js signalIdsToPoll
+   *  - POLL_INTERVAL_MS(10초)마다. 필요한 교차로가 바뀌면(횡단보도를 건너는 등) 바로 한 번
+   *  - 사이 시간에는 받은 잔여시간을 1초씩 줄여 보여 줌 (tick)
+   */
+  function maybePoll() {
+    const ids = S.poll.ids;
+    if (document.hidden || $("screen-main").hidden || !ids.length || S.poll.inflight) return;
+    const key = ids.join(",");
+    if (key === S.poll.key && Date.now() - S.poll.lastAt < CFG.POLL_INTERVAL_MS) return;
+    S.poll.key = key;
+    S.poll.lastAt = Date.now();
+    S.poll.inflight = true;
+    pollSignals(ids).finally(() => { S.poll.inflight = false; });
+  }
+
+  async function pollSignals(ids) {
     const code = loadCode();
     if (!code) { S.api.status = "nocode"; return; }
     if (S.api.status === "unauthorized" && S.api.badCode === code) return; // 틀린 코드로 계속 요청하지 않음
+    if (!ids || !ids.length) return;
     const t0 = Date.now();
     try {
-      const res = await fetch(`${CFG.signalApiUrl}?ids=${IDS.join(",")}`, {
+      const res = await fetch(`${CFG.signalApiUrl}?ids=${ids.join(",")}`, {
         headers: { "X-Access-Code": code }, cache: "no-store",
       });
       const t1 = Date.now();
@@ -603,6 +625,7 @@
 
     const sp = loadSpeeds();
     if (!sp.normal) {
+      S.poll.ids = [];
       updateMarkers(nowSod, live, new Set());
       setText($("rc-headline"), "평소 속도를 먼저 설정해 주세요 (오른쪽 위 ⚙)");
       setText($("rc-guide"), "");
@@ -611,6 +634,9 @@
 
     const results = computeAll(nowSod, live, sp);
     const best = pickBest(results, nowMs);
+    // 다음 실시간 요청에 필요한 교차로 (걷는 중 = GPS 위치가 잡혀 있음)
+    S.poll.ids = C.signalIdsToPoll(results, best, !!usablePos());
+    maybePoll();
     const routeKeys = new Set(best ? best.steps.filter((s) => s.type === "crosswalk").map((s) => s.key) : []);
     updateMarkers(nowSod, live, routeKeys);
     updateLines(results, best ? best.route.id : null);
@@ -740,10 +766,7 @@
   loadSignalTable().then(() => { if (!needSetup) tick(); });
   show(needSetup ? "settings" : "main");
 
-  pollSignals();
-  setInterval(() => { if (!document.hidden) pollSignals(); }, CFG.POLL_INTERVAL_MS);
+  // 1초마다 화면 갱신. 실시간 요청은 tick 안의 maybePoll 이 필요할 때만 함
   setInterval(tick, 1000);
-  document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) { pollSignals().then(tick); }
-  });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) tick(); });
 })();
