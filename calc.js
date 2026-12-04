@@ -283,6 +283,15 @@
   }
 
   /**
+   * 신호 정보가 없을 때 "최악" 대기: 막 빨간불이 켜졌을 때 도착 = 주기 − 초록 시간.
+   * 주기·초록을 모르면 150 − 30 = 120초. (경로 비교에만 씀)
+   */
+  function worstWait(params) {
+    const p = params && Number.isFinite(params.cycle_sec) && Number.isFinite(params.green_sec) ? params : DEFAULT_PARAMS;
+    return Math.max(0, p.cycle_sec - p.green_sec);
+  }
+
+  /**
    * 횡단보도 하나의 "신호 모델". 시각 t 에 어떤 신호 값을 쓸지 정합니다.
    * 화면의 카운트다운(0이 되면 상태 바뀜)도 이 모델로 계산합니다.
    *
@@ -371,8 +380,10 @@
    *       아니면 다음 초록불까지 기다림. (뛰어서 건너는 경우는 없음 → 놓친 것으로 처리)
    * 신호 값이 바뀌는 경계(정시, 실시간 유효 끝)를 넘으면 새 값으로 다시 계산합니다.
    * 신호 정보가 없는 구간(source "none")에 닿으면 평균 대기 시간으로 어림하고 unreliable 로 표시합니다.
+   * opts.worst = true 면 평균 대신 최악 대기(주기 − 초록)로 어림합니다(경로 비교용).
    */
-  function crossingWithModel(model, arriveSod, need) {
+  function crossingWithModel(model, arriveSod, need, opts) {
+    const worst = !!(opts && opts.worst);
     let t = arriveSod;
     let estimated = false;
     const hoursUsed = new Set();
@@ -382,7 +393,7 @@
       const p = model.paramsAt(t);
       if (!p) return { ok: false, error: "이 횡단보도·방향의 신호 데이터가 없습니다." };
       if (p.source === "none") {
-        const w = expectedWait(p.params);
+        const w = worst ? worstWait(p.params) : expectedWait(p.params);
         return {
           ok: true, crossStart: t + w, wait: t + w - arriveSod, estimated: true,
           source: "none", unreliable: true, hoursUsed: [...hoursUsed],
@@ -727,8 +738,12 @@
    * 경로 하나를 계산합니다. 횡단보도가 여러 개면 앞 횡단보도의 대기 시간까지 반영해
    * 다음 횡단보도 도착 시각을 계산합니다.
    * opts: { marginSec (기본 0), live: { "id:DIR": 실시간 관측값 },
-   *         modelFor(id, dir): 앱이 만든 신호 모델(실시간·이어서 계산·기록·신호표) — 있으면 이것을 씀 }
-   * @returns {{route, ok, steps, arriveSod, totalSec, totalWait, estimated, usedLive, unreliable, error}}
+   *         modelFor(id, dir): 앱이 만든 신호 모델(실시간·이어서 계산·기록·신호표) — 있으면 이것을 씀,
+   *         worst: 신호 정보 없는 횡단보도를 최악 대기로 계산 (보통은 직접 주지 않음) }
+   * 신호 정보 없는 횡단보도가 있으면(unreliable) 최악 대기로 한 번 더 계산해 worstArriveSod 에 넣습니다.
+   * 경로 비교(정렬)는 compareSod(= 정보 없음이 있으면 worstArriveSod, 아니면 arriveSod)로 합니다.
+   * 화면의 도착 시각(arriveSod)은 평균 대기 기준 그대로입니다.
+   * @returns {{route, ok, steps, arriveSod, worstArriveSod, compareSod, totalSec, totalWait, estimated, usedLive, unreliable, error}}
    */
   function computeRoute(route, table, speedMps, departSod, opts) {
     const o = opts || {};
@@ -758,7 +773,7 @@
         const crossSec = len / speedMps;
         const model = o.modelFor ? o.modelFor(seg.crosswalk_id, seg.direction) : null;
         const live = o.live ? o.live[liveKey(seg.crosswalk_id, seg.direction)] : null;
-        const r = model ? crossingWithModel(model, t, crossSec + margin)
+        const r = model ? crossingWithModel(model, t, crossSec + margin, { worst: o.worst })
           : findCrossing(table, seg.crosswalk_id, seg.direction, t, crossSec, { marginSec: margin, live });
         if (!r.ok) return { route, ok: false, error: `${seg.label}: ${r.error}` };
         steps.push({
@@ -788,18 +803,29 @@
         t = r.crossStart + crossSec;
       }
     }
+    let worstArriveSod = t;
+    if (unreliable && !o.worst) {
+      const w = computeRoute(route, table, speedMps, departSod, Object.assign({}, o, { worst: true }));
+      if (w.ok) worstArriveSod = w.arriveSod;
+    }
     return {
       route, ok: true, steps,
-      departSod, arriveSod: t, totalSec: t - departSod, totalWait, estimated, usedLive, unreliable,
+      departSod, arriveSod: t, worstArriveSod, compareSod: worstArriveSod,
+      totalSec: t - departSod, totalWait, estimated, usedLive, unreliable,
     };
   }
 
-  /** 결과 정렬: 도착이 빠른 순, 계산 실패한 경로는 맨 뒤 */
+  /** 경로 비교에 쓰는 도착 시각: 신호 정보 없는 횡단보도가 있으면 최악 대기 기준 */
+  function compareSodOf(r) {
+    return Number.isFinite(r.compareSod) ? r.compareSod : r.arriveSod;
+  }
+
+  /** 결과 정렬: (최악 대기 기준) 도착이 빠른 순, 계산 실패한 경로는 맨 뒤 */
   function sortResults(results) {
     return results.slice().sort((a, b) => {
       if (a.ok !== b.ok) return a.ok ? -1 : 1;
       if (!a.ok) return 0;
-      return a.arriveSod - b.arriveSod;
+      return compareSodOf(a) - compareSodOf(b);
     });
   }
 
@@ -868,7 +894,7 @@
   function compareOrders(results, ids) {
     const [a, b] = ids.map((id) => results.find((r) => r.route && r.route.id === id));
     if (!a || !b || !a.ok || !b.ok) return null;
-    const diff = a.arriveSod - b.arriveSod;
+    const diff = compareSodOf(a) - compareSodOf(b);
     const faster = diff <= 0 ? a : b;
     const slower = faster === a ? b : a;
     return { faster, slower, diffSec: Math.abs(diff), same: Math.abs(diff) < 3 };
@@ -1091,7 +1117,7 @@
     getSignalParams, signalStateAt, liveAdjustedParams, makeSignalModel,
     crossingWithModel, findCrossing, liveKey,
     kstDow, dayTypeOf, scheduleDirection, isActuatedDir, scheduleSegment, nextSegmentStart, scheduleHint,
-    expectedWait,
+    expectedWait, worstWait, compareSodOf,
     obsEvent, estimateCycle, estimateGreen, predictAnchor, anchorDiffSec, updateTrack,
     segmentEndAfter, chainFromTrack, pollIntervalFor,
     historyKey, historyEntryFromTrack, recordHistory, historyParams, buildHistoryExport,

@@ -327,6 +327,42 @@
     rr = C.computeRoute(routeNone, noTab, 1, H7, { marginSec: 5, modelFor: mfNone });
     check("정보 없음: 경로는 평균 대기(48초)로 어림, unreliable 표시",
       rr.ok && rr.unreliable && rr.steps[1].unreliable && rr.steps[1].source === "none" && near(rr.steps[1].wait, 48) && near(rr.totalSec, 208), J(rr.steps[1]));
+    // ── 경로 비교: 신호 정보 없는 횡단보도는 최악 대기(주기 − 초록, 모르면 120초)로 ──
+    check("최악 대기: 주기 150·초록 30 → 120초, 주기 100·초록 30 → 70초, 모르면 120초",
+      C.worstWait({ cycle_sec: 150, green_sec: 30 }) === 120 && C.worstWait({ cycle_sec: 100, green_sec: 30 }) === 70 &&
+      C.worstWait(null) === 120);
+    check("정보 없음 경로: 화면 도착은 평균(208초), 비교용은 최악 대기 120초 → 280초",
+      near(rr.arriveSod, H7 + 208) && near(rr.worstArriveSod, H7 + 280) && near(rr.compareSod, H7 + 280) &&
+      near(rr.steps[1].wait, 48), J({ a: rr.arriveSod - H7, w: rr.worstArriveSod - H7 }));
+    const mfMix = (id, dir) => C.makeSignalModel(id === 99 ? noTab : stable, id, dir, null, { strict: true, dow: "mon" });
+    const routeOk = (walk2) => ({ id: "OK", name: "정보 있는 경로", segments: [
+      { type: "walk", label: "출발→횡단", distance_m: 100 },
+      { type: "crosswalk", label: "횡단", crosswalk_id: 30, direction: "P", length_m: 10 },
+      { type: "walk", label: "→교회", distance_m: walk2 }] });
+    let rOk = C.computeRoute(routeOk(140), stable, 1, H7, { marginSec: 5, modelFor: mfMix });
+    let rNo = C.computeRoute(routeNone, noTab, 1, H7, { marginSec: 5, modelFor: mfMix });
+    check("정보 있는 경로는 비교 시각 = 도착 시각", rOk.ok && !rOk.unreliable && near(rOk.compareSod, rOk.arriveSod) &&
+      near(rOk.arriveSod, H7 + 250), J({ a: rOk.arriveSod - H7 }));
+    let sorted = C.sortResults([rNo, rOk]);
+    check("비교: 평균으로는 정보 없음 경로(208초)가 빠르지만 최악(280초)이면 정보 있는 경로(250초)를 추천",
+      sorted[0].route.id === "OK" && rNo.arriveSod < rOk.arriveSod, sorted.map((r) => r.route.id).join());
+    rOk = C.computeRoute(routeOk(190), stable, 1, H7, { marginSec: 5, modelFor: mfMix });   // 300초
+    sorted = C.sortResults([rOk, rNo]);
+    check("비교: 최악 대기로도(280초) 가장 빠르면 정보 없음 경로를 추천 (unreliable 표시 유지)",
+      sorted[0].route.id === "N" && sorted[0].unreliable, sorted.map((r) => r.route.id).join());
+    const mfAct = (id, dir) => C.makeSignalModel(stable, id, dir, null, { strict: true, dow: "mon" });
+    const routeAct = { id: "Q", name: "감응식 경로", segments: [
+      { type: "walk", label: "출발→횡단", distance_m: 100 },
+      { type: "crosswalk", label: "횡단", crosswalk_id: 31, direction: "Q", length_m: 10 },
+      { type: "walk", label: "→교회", distance_m: 50 }] };
+    const rAct = C.computeRoute(routeAct, stable, 1, H7, { marginSec: 5, modelFor: mfAct });
+    check("감응식(신호표 구간 주기 100·초록 30): 최악 대기 70초 → 비교 230초, 화면은 평균 24.5초 → 184.5초",
+      rAct.unreliable && near(rAct.worstArriveSod, H7 + 230) && near(rAct.arriveSod, H7 + 184.5),
+      J({ a: rAct.arriveSod - H7, w: rAct.worstArriveSod - H7 }));
+    const cmpW = C.compareOrders([rOk, rNo], ["OK", "N"]);
+    check("순서 비교 문장도 최악 대기 기준 (280 vs 300 → 정보 없음 경로가 20초 빠름)",
+      cmpW && cmpW.faster.route.id === "N" && near(cmpW.diffSec, 20), J(cmpW && cmpW.diffSec));
+
     let gB = C.speedGuidance({ model: mfNone(99, "Q"), nowSod: H7, distance_m: 50, length_m: 10,
       normalMps: 1, fastMps: 1.5, marginSec: 5 });
     check("정보 없음: 빨리/천천히 안내 안 함 → '신호 정보 없음 – 신호 보고 건너세요'",

@@ -729,13 +729,15 @@
     }));
   }
 
-  /** 추천 경로 고르기 — 너무 자주 바뀌지 않게, 5초 넘게 빨라지고 8초 지났을 때만 바꿈 */
+  /** 추천 경로 고르기 — 너무 자주 바뀌지 않게, 5초 넘게 빨라지고 8초 지났을 때만 바꿈
+   *  (results 는 최악 대기 기준으로 정렬돼 있음: 정보 없는 횡단보도가 있어도 그래도 가장 빠를 때만 추천) */
   function pickBest(results, nowMs) {
     const ok = results.filter((r) => r.ok);
     if (!ok.length) return null;
     const top = ok[0];
     const cur = ok.find((r) => r.route.id === S.best.id);
-    if (!cur || (top !== cur && top.arriveSod < cur.arriveSod - 5 && nowMs - S.best.since >= CFG.GUIDE_HOLD_MS)) {
+    // 비교는 compareSod: 신호 정보 없는 횡단보도가 있는 경로는 최악 대기 기준
+    if (!cur || (top !== cur && C.compareSodOf(top) < C.compareSodOf(cur) - 5 && nowMs - S.best.since >= CFG.GUIDE_HOLD_MS)) {
       if (!cur || S.best.id !== top.route.id) S.best = { id: top.route.id, since: nowMs };
       return top;
     }
@@ -828,7 +830,8 @@
 
     card.className = "result-card " + g.tone;
     setHtml($("rc-headline"),
-      `지금 출발 → <b>${esc(best.route.name)}</b> · <span class="arrive">${best.unreliable ? "약 " : ""}${C.formatHM(best.arriveSod)} 도착</span>`);
+      `지금 출발 → <b>${esc(best.route.name)}</b> · <span class="arrive">${best.unreliable ? "약 " : ""}${C.formatHM(best.arriveSod)} 도착</span>` +
+      (best.unreliable ? ` <span class="tag est noinfo-tag">신호 정보 없는 횡단보도 포함</span>` : ""));
     setText($("rc-guide"), g.text);
     setText($("rc-guide-sub"), g.sub || "");
 
@@ -866,7 +869,7 @@
     }
     if (results.some((r) => r.ok && r.unreliable)) {
       w.push(["warn", "일부 횡단보도는 이 요일·시간대 신호 정보가 없거나 감응식이에요 – <b>신호 보고 건너세요</b>. " +
-        "도착 시각은 평균 대기 시간으로 어림한 값(약)이에요."]);
+        "도착 시각은 평균 대기 시간으로 어림한 값(약)이고, 경로 비교는 최악 대기(빨간불 전체)로 해요."]);
     }
     if (S.passed.length) {
       const names = S.passed.map((k) => esc(CFG.crosswalks[k].short)).join(", ");
@@ -891,8 +894,10 @@
     return `<div class="route ${isBest ? "best" : ""}">
       ${isBest ? '<span class="badge-best">추천</span>' : ""}
       <h3>${esc(r.route.name)} <span class="muted small">${cws || "남은 횡단보도 없음"}</span></h3>
-      <div class="arrive">${C.formatClock(r.arriveSod)} 도착</div>
+      ${r.unreliable ? '<span class="tag est noinfo-tag">신호 정보 없는 횡단보도 포함</span>' : ""}
+      <div class="arrive">${r.unreliable ? "약 " : ""}${C.formatClock(r.arriveSod)} 도착</div>
       <div class="muted">총 ${C.formatDuration(r.totalSec)} · 신호 대기 ${C.formatDuration(r.totalWait)}</div>
+      ${r.unreliable ? `<div class="muted small">비교는 최악 대기(빨간불 전체) 기준: 늦으면 ${C.formatClock(r.worstArriveSod)} 도착</div>` : ""}
       <ul class="steps">${r.steps.map(stepItem).join("")}</ul>
     </div>`;
   }
