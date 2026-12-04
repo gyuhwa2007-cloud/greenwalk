@@ -413,12 +413,11 @@
     try { localStorage.setItem(KEYS.history, JSON.stringify(S.hist)); } catch { /* 저장 공간 부족 등은 무시 */ }
   }
 
-  /** 주기·초록 길이 힌트: 그 요일·시간대 관측 기록 → 신호표(가까운 시간대라도) */
-  function baseParams(id, dir, dow, hour) {
-    const h = C.historyParams(S.hist, id, dir, dow, hour);
+  /** 주기·초록 길이 힌트: 그 요일·시간대 관측 기록 → 신호표 구간(없으면 가장 가까운 구간) */
+  function baseParams(id, dir, dow, sod) {
+    const h = C.historyParams(S.hist, id, dir, dow, C.hourOf(sod));
     if (h && !h.actuated) return h;
-    const t = S.table ? C.getSignalParams(S.table, id, dir, hour) : null;
-    return t ? t.params : null;
+    return S.table ? C.scheduleHint(S.table, id, dir, C.dayTypeOf(dow), sod) : null;
   }
 
   /** /api/signal 응답 하나를 관측 기록에 반영: 기준점 만들기/검증, 주기 계산, 요일·시간대 기록 저장 */
@@ -433,9 +432,11 @@
         continue;
       }
       delete S.unknownSig[k];
-      const hour = C.hourOf(nowSod - (nowMs - t) / 1000);
+      const obsSod = nowSod - (nowMs - t) / 1000;
+      const hour = C.hourOf(obsSod);
       const obs = { t, state: p.state, remaining: p.remainingSec };
-      const tr = C.updateTrack(S.sig[k], obs, baseParams(s.id, dir, dow, hour));
+      const tr = C.updateTrack(S.sig[k], obs, baseParams(s.id, dir, dow, obsSod),
+        { biasSec: CFG.SIGNAL_BIAS_SEC });
       S.sig[k] = tr;
       const entry = C.historyEntryFromTrack(tr, nowMs, nowSod);
       if (entry && tr.lastObsAt === t) {
@@ -502,10 +503,13 @@
 
   /**
    * 지금 시각 기준 신호 모델 모음 (교차로·방향별, 매초 새로 만듦)
-   *  실시간(20초 이내) → 이어서 계산(기준점, 최대 60분) → 관측 기록(요일·시간대) → 신호표(그 요일·시간대) → 정보 없음
+   *  실시간(20초 이내) → 이어서 계산(기준점, 최대 60분·구간 끝까지) → 관측 기록(요일·시간대)
+   *  → 신호표(요일 종류의 그 시각 구간) → 정보 없음
+   *  감응식(신호표 actuated, config actuated, 관측으로 판단)은 실시간만 → 없으면 정보 없음
    */
   function signalModels(nowMs, nowSod) {
     const dow = C.kstDow(nowMs);
+    const dayType = C.dayTypeOf(dow);
     const cache = {};
     function modelFor(id, dir) {
       const k = C.liveKey(id, dir);
@@ -515,11 +519,12 @@
         const cw = CFG.crosswalks[key];
         return Number(cw.crosswalk_id) === Number(id) && cw.direction === dir && cw.actuated;
       });
-      const actuated = fixedActuated || !!(tr && tr.actuated);
-      const chain = actuated ? null : C.chainFromTrack(tr, nowMs, nowSod, {
-        table: S.table, id, dir, freshSec: CFG.LIVE_MAX_AGE_SEC, maxSec: CFG.ANCHOR_MAX_SEC });
+      const actuated = fixedActuated || C.isActuatedDir(S.table, id, dir) || !!(tr && tr.actuated);
+      const chain = C.chainFromTrack(tr, nowMs, nowSod, {
+        table: S.table, id, dir, dayType, freshSec: CFG.LIVE_MAX_AGE_SEC, maxSec: CFG.ANCHOR_MAX_SEC,
+        liveOnly: actuated, hint: S.table ? C.scheduleHint(S.table, id, dir, dayType, nowSod) : null });
       cache[k] = C.makeSignalModel(S.table, id, dir, null, {
-        strict: true, chain, actuated, dow,
+        strict: true, chain, actuated, dow, dayType,
         history: (h) => C.historyParams(S.hist, id, dir, dow, h),
       });
       return cache[k];
@@ -928,8 +933,13 @@
       const res = await fetch(CFG.signalTableUrl, { cache: "no-cache" });
       if (!res.ok) throw new Error("HTTP " + res.status);
       S.table = await res.json();
-      $("data-info").textContent =
-        `예상 신호 데이터: ${S.table.source || "출처 미상"}${S.table.day_type ? " · " + S.table.day_type : ""}`;
+      const du = S.table.days_used || {};
+      const n = (k) => (du[k] || []).length;
+      const total = n("weekday") + n("saturday") + n("sunday");
+      const label = { weekday: "평일", saturday: "토요일", sunday: "일요일" }[C.dayTypeOf(C.kstDow(Date.now()))];
+      $("data-info").textContent = `예상 신호 데이터: 신호표 v${S.table.version || "?"}` +
+        (total ? ` · ${total}일 관측(평일 ${n("weekday")} · 토 ${n("saturday")} · 일 ${n("sunday")})` : "") +
+        ` · 오늘은 ${label} 표 사용 (공휴일은 따로 구분하지 않음)`;
     } catch (e) {
       showMsg($("global-msg"),
         `신호표(${CFG.signalTableUrl})를 불러오지 못했어요. 파일을 직접 열었다면 웹 서버로 열어 주세요. (${e.message})`,

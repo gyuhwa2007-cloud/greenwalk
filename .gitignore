@@ -5,6 +5,8 @@
 *.zip
 *.csv
 *.customization
+# 분석 중간 결과 (analysis/*.py 가 만드는 pickle)
+*.pkl
 
 # Vercel / Node
 .vercel

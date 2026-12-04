@@ -6,7 +6,7 @@
 (function (root) {
   "use strict";
 
-  function runGreenWalkTests(C, T, CFG, check) {
+  function runGreenWalkTests(C, T, CFG, check, realTable, skip) {
     const near = (a, b, eps = 1e-6) => Math.abs(a - b) < eps;
     const J = (x) => JSON.stringify(x);
 
@@ -248,27 +248,69 @@
     const pr = C.pruneSamples([at(0, 0), at(1, 0), at(7, 0), at(8, 0)], base0 + 8 * M, 5 * M);
     check("위치 기록 정리: 5분 밖은 1개만 남김", pr.length === 3 && pr[0].t === base0 + 1 * M, J(pr.map((s) => (s.t - base0) / M)));
 
-    // ════════════════ B. 예상 모드 신뢰도 (엄격한 신호표) ════════════════
+    // ════════════════ B. 예상 모드 신뢰도 (신호표 v3: 요일 종류별 구간) ════════════════
+    const seg = (from, to, cycle, phase, green) => ({ from, to,
+      from_sec: Number(from.slice(0, 2)) * 3600 + Number(from.slice(3)) * 60,
+      to_sec: Number(to.slice(0, 2)) * 3600 + Number(to.slice(3)) * 60,
+      cycle_sec: cycle, phase_sec: phase, green_sec: green });
     const stable = {
-      days: ["mon"],
+      version: 3,
       crosswalks: [
-        { id: 30, directions: { P: { "07": { cycle_sec: 100, green_sec: 30, phase_sec: 0 },
-                                     "08": { cycle_sec: 120, green_sec: 30, phase_sec: 0 } } } },
+        { id: 30, directions: { P: { actuated: false, schedules: {
+          weekday: [seg("07:00", "08:00", 100, 0, 30), seg("08:00", "09:00", 120, 0, 30), seg("10:00", "11:00", 100, 0, 30)],
+          saturday: [seg("07:00", "09:00", 100, 50, null), seg("09:00", "10:00", 100, 0, 40)],
+          sunday: [] } } } },
+        { id: 31, directions: { Q: { actuated: true, schedules: {
+          weekday: [seg("07:00", "09:00", 100, 0, 30)], saturday: [], sunday: [] } } } },
       ],
     };
-    check("요일: 신호표 days 에 있는 요일만", C.tableCoversDay(stable, "mon") && !C.tableCoversDay(stable, "sun") &&
-      C.tableCoversDay({ crosswalks: [] }, "sun"));
+    check("요일 종류: 월~금 weekday, 토 saturday, 일 sunday",
+      ["mon", "tue", "wed", "thu", "fri"].every((d) => C.dayTypeOf(d) === "weekday") &&
+      C.dayTypeOf("sat") === "saturday" && C.dayTypeOf("sun") === "sunday");
+    let sg = C.scheduleSegment(stable, 30, "P", "weekday", H7 + 3599);
+    check("새 형식 읽기: from_sec ≤ 지금 < to_sec 인 구간의 cycle·phase·green",
+      sg && sg.params.cycle_sec === 100 && sg.params.green_sec === 30 && sg.params.phase_sec === 0 && sg.untilSod === H8, J(sg));
+    sg = C.scheduleSegment(stable, 30, "P", "weekday", H8);
+    check("새 형식 읽기: 구간 경계(08:00:00)는 다음 구간 (to_sec 는 포함 안 함)", sg && sg.params.cycle_sec === 120 && sg.fromSod === H8, J(sg));
+    check("새 형식 읽기: 구간 밖(09:30) → null", C.scheduleSegment(stable, 30, "P", "weekday", 9.5 * 3600) === null);
+    sg = C.scheduleSegment(stable, 30, "P", "saturday", H7 + 10);
+    check("green_sec 가 null → 그 방향 다른 구간 green_sec 중앙값(30,30,30,40 → 30)",
+      sg && sg.greenFilled && sg.params.green_sec === 30 && sg.params.phase_sec === 50, J(sg));
+    check("하루를 넘는 시각(다음 날 07:30)도 하루 중 초로 찾음",
+      (function () { const x = C.scheduleSegment(stable, 30, "P", "weekday", 86400 + H7 + 1800); return x && x.untilSod === 86400 + H8; })());
+    check("다음 구간 시작: 09:30 → 10:00, 마지막 구간 뒤 → null",
+      C.nextSegmentStart(stable, 30, "P", "weekday", 9.5 * 3600) === 10 * 3600 &&
+      C.nextSegmentStart(stable, 30, "P", "weekday", 11 * 3600) === null);
+    check("감응식 표시 읽기: directions[DIR].actuated", C.isActuatedDir(stable, 31, "Q") && !C.isActuatedDir(stable, 30, "P"));
+    check("힌트: 구간 밖이면 가장 가까운 구간 값 (09:20 → 08:00–09:00 구간 120초)",
+      C.scheduleHint(stable, 30, "P", "weekday", 9 * 3600 + 1200).cycle_sec === 120 &&
+      C.scheduleHint(stable, 30, "P", "sunday", H7).cycle_sec === 100);
+    check("예전 시간 단위 표 함수는 v3 키(actuated, schedules)를 시간대로 보지 않음",
+      C.getSignalParams(stable, 30, "P", 7) === null);
     check("KST 요일: 2026-11-30 07:00 KST = 월요일", C.kstDow(Date.UTC(2026, 10, 29, 22, 0)) === "mon" &&
       C.kstDow(Date.UTC(2026, 11, 5, 15, 0)) === "sun");
     let sm1 = C.makeSignalModel(stable, 30, "P", null, { strict: true, dow: "mon" });
     let st1 = sm1.stateAt(H7 + 10);
     check("엄격: 그 요일·시간대 기록 있음 → 숫자 + 예상(신호표)", st1.source === "table" && st1.reliable && st1.isGreen && near(st1.remaining, 20), J(st1));
+    check("엄격: 구간 끝(08:00)에서 다시 계산하도록 until = 구간 끝", near(sm1.paramsAt(H7 + 10).until, H8));
+    st1 = sm1.stateAt(H8 + 125);
+    check("엄격: 08시 구간은 120초 주기 (125초 → 초록 25초 남음)", st1.source === "table" && st1.isGreen && near(st1.remaining, 25), J(st1));
     st1 = sm1.stateAt(9 * 3600 + 10);
-    check("엄격: 기록 없는 시간대(9시) → 정보 없음 (가까운 시간대로 대신하지 않음)", st1.source === "none" && !st1.reliable, J(st1));
+    check("구간 밖(09:00~10:00 빈 시간) → 정보 없음 (가까운 구간으로 대신하지 않음)", st1.source === "none" && !st1.reliable, J(st1));
+    check("구간 밖: 다음 구간 시작(10:00)에서 다시 계산", near(sm1.paramsAt(9 * 3600 + 10).until, 10 * 3600) &&
+      sm1.stateAt(10 * 3600 + 5).source === "table");
+    sm1 = C.makeSignalModel(stable, 30, "P", null, { strict: true, dow: "sat" });
+    st1 = sm1.stateAt(H7 + 55);
+    check("토요일 → saturday 표 (위상 50, 55초 → 초록 25초 남음)", st1.source === "table" && st1.isGreen && near(st1.remaining, 25), J(st1));
     sm1 = C.makeSignalModel(stable, 30, "P", null, { strict: true, dow: "sun" });
-    check("엄격: 다른 요일(일요일) → 정보 없음", sm1.stateAt(H7 + 10).source === "none");
+    check("일요일 → sunday 표 (구간 없음 → 정보 없음)", sm1.stateAt(H7 + 10).source === "none");
+    sm1 = C.makeSignalModel(stable, 30, "P", null, { strict: true, dayType: "saturday" });
+    check("요일 종류를 직접 줘도 됨 (dayType)", sm1.stateAt(H7 + 55).source === "table");
     sm1 = C.makeSignalModel(stable, 30, "P", null, { strict: true, dow: "mon", actuated: true });
     check("엄격: 감응식 → 정보 없음", sm1.stateAt(H7 + 10).source === "none");
+    sm1 = C.makeSignalModel(stable, 31, "Q", null, { strict: true, dow: "mon" });
+    check("actuated: 신호표에 감응식 표시 → 구간이 있어도 신호표 예측 안 씀 → 정보 없음",
+      sm1.stateAt(H7 + 10).source === "none" && !sm1.stateAt(H7 + 10).reliable);
     sm1 = C.makeSignalModel(stable, 30, "P", null, { strict: true, dow: "mon",
       history: (h) => (h === 7 ? { cycle_sec: 100, green_sec: 30, phase_sec: 50 } : null) });
     st1 = sm1.stateAt(H7 + 55);
@@ -306,6 +348,13 @@
 
     check("관측 → 사건: 빨간불 10초 남음 = 10초 뒤 초록 시작, 초록 5초 남음 = 5초 뒤 초록 끝",
       J(C.obsEvent(red(0, 10))) === J({ kind: "start", at: T0 + 10000 }) && C.obsEvent(grn(0, 5)).kind === "end");
+    check("0.7초 보정: 사건 시각 = 관측 + 남은 초 + 0.7초 (초록 시작·끝 모두)",
+      C.obsEvent(red(0, 10), 0.7).at === T0 + 10700 && C.obsEvent(grn(0, 5), 0.7).at === T0 + 5700);
+    check("config: SIGNAL_BIAS_SEC = 0.7", CFG.SIGNAL_BIAS_SEC === 0.7);
+    const tkB = C.updateTrack(null, red(0, 10), base100, { biasSec: 0.7 });
+    check("0.7초 보정: 기준점(초록 시작) = 10.7초", tkB.anchor.ref === T0 + 10700, J(tkB.anchor));
+    const tkB2 = C.updateTrack(tkB, grn(15, 20), base100, { biasSec: 0.7 });
+    check("0.7초 보정: 초록 끝도 +0.7 → 초록 시간 = 35.7 − 10.7 = 25초", tkB2.greenMeasured && near(tkB2.anchor.green, 25), J(tkB2.anchor));
     let tk = C.updateTrack(null, red(0, 10), base100);
     check("기준점 만들기: 첫 관측 → created, 기준 = 다음 초록 시작",
       tk.lastResult === "created" && tk.anchor.ref === T0 + 10000 && tk.anchor.cycle === 100 && tk.streak === 0, J(tk.anchor));
@@ -347,18 +396,52 @@
     ch = C.chainFromTrack(tk, T0 + (160 + 3601) * 1000, sodOf(T0 + (160 + 3601) * 1000), { freshSec: 20 });
     check("이어서 계산: 60분 넘으면 끝", ch === null);
     const tkAt7 = C.updateTrack(null, { t: T0 + 3000 * 1000, state: "red", remaining: 10 }, base100); // 07:50
-    ch = C.chainFromTrack(tkAt7, T0 + 3005 * 1000, sodOf(T0 + 3005 * 1000), { table: stable, id: 30, dir: "P", freshSec: 20 });
-    check("이어서 계산: 신호표 주기가 바뀌는 08:00 에서 끊음", ch && near(ch.untilSod, 8 * 3600), J(ch && ch.untilSod));
-    check("주기 바뀌는 정시 찾기", C.cycleChangeBetween(stable, 30, "P", H7 + 10, H7 + 7200) === 8 * 3600 &&
-      C.cycleChangeBetween(stable, 30, "P", H7 + 10, H7 + 1000) === null);
+    ch = C.chainFromTrack(tkAt7, T0 + 3005 * 1000, sodOf(T0 + 3005 * 1000), { table: stable, id: 30, dir: "P", dayType: "weekday", freshSec: 20 });
+    check("이어서 계산: 지금 구간의 끝(to_sec 08:00)에서 끊음", ch && near(ch.untilSod, H8), J(ch && ch.untilSod));
+    ch = C.chainFromTrack(tkAt7, T0 + 3700 * 1000, sodOf(T0 + 3700 * 1000), { table: stable, id: 30, dir: "P", dayType: "weekday", freshSec: 20 });
+    check("이어서 계산: 구간 끝(08:00)이 지나면 끝 (08:01:40 → 없음)", ch === null);
+    const tkAt8 = C.updateTrack(null, { t: T0 + 3700 * 1000, state: "red", remaining: 10 }, base100);  // 08:01:40
+    ch = C.chainFromTrack(tkAt8, T0 + 3705 * 1000, sodOf(T0 + 3705 * 1000), { table: stable, id: 30, dir: "P", dayType: "weekday", freshSec: 20 });
+    check("이어서 계산: 08:00–09:00 구간에서 잡은 기준점은 09:00 에서 끊음 (정시 단위 아님, 구간 단위)", ch && near(ch.untilSod, 9 * 3600), J(ch && ch.untilSod));
+    const tkGap = C.updateTrack(null, { t: T0 + 8000 * 1000, state: "red", remaining: 10 }, base100);  // 09:13:20 (구간 밖)
+    ch = C.chainFromTrack(tkGap, T0 + 8005 * 1000, sodOf(T0 + 8005 * 1000), { table: stable, id: 30, dir: "P", dayType: "weekday", freshSec: 20 });
+    check("이어서 계산: 구간 밖에서 잡은 기준점은 다음 구간 시작(10:00)에서 끊음", ch && near(ch.untilSod, 10 * 3600), J(ch && ch.untilSod));
+    check("구간 끝 찾기: 07:30 → 08:00, 09:30 → 10:00, 11:30 → 없음",
+      C.segmentEndAfter(stable, 30, "P", "weekday", H7 + 1800) === H8 &&
+      C.segmentEndAfter(stable, 30, "P", "weekday", 9.5 * 3600) === 10 * 3600 &&
+      C.segmentEndAfter(stable, 30, "P", "weekday", 11.5 * 3600) === null);
 
     // 감응식
     let tka = null;
     for (const [ts, rem] of [[0, 10], [60, 50], [150, 75], [250, 67]]) {  // 시작 10, 110, 225, 317 → 간격 100, 115, 92
       tka = C.updateTrack(tka, red(ts, rem), null);
     }
-    check("감응식: 주기가 들쭉날쭉(100·115·92초) 또는 기준점이 자꾸 어긋남 → 이어서 계산 안 함",
-      tka.actuated && C.chainFromTrack(tka, T0 + 260000, sodOf(T0 + 260000), {}) === null, J({ s: tka.starts.map((x) => (x - T0) / 1000), a: tka.actuated }));
+    check("감응식: 주기가 들쭉날쭉(100·115·92초) 또는 기준점이 자꾸 어긋남 → 이어서 계산 안 함 (20초 지나면 없음)",
+      tka.actuated && C.chainFromTrack(tka, T0 + 275000, sodOf(T0 + 275000), {}) === null, J({ s: tka.starts.map((x) => (x - T0) / 1000), a: tka.actuated }));
+    ch = C.chainFromTrack(tka, T0 + 260000, sodOf(T0 + 260000), {});
+    check("감응식: 20초 이내 마지막 관측은 실시간으로 씀 (다음 초록 317초 → 57초 뒤)",
+      ch && ch.fresh && ch.liveOnly && near(ch.untilSod, sodOf(T0 + 318000)) &&
+      near(C.signalStateAt(ch.params, sodOf(T0 + 260000)).nextGreenStart, sodOf(T0 + 317000)), J(ch));
+    // 신호표 actuated 방향(31 Q): 실시간만, 이어서 계산 안 함
+    let tkq = C.updateTrack(null, red(0, 10), base100, { biasSec: 0.7 });
+    tkq = C.updateTrack(tkq, red(60, 50.3), base100, { biasSec: 0.7 });   // 정상 주기로 보이는 기준점이 있어도
+    const ctxQ = { table: stable, id: 31, dir: "Q", dayType: "weekday", freshSec: 20, liveOnly: true,
+      hint: C.scheduleHint(stable, 31, "Q", "weekday", S0) };
+    ch = C.chainFromTrack(tkq, T0 + 65000, sodOf(T0 + 65000), ctxQ);
+    let qm = C.makeSignalModel(stable, 31, "Q", null, { strict: true, dow: "mon", chain: ch });
+    st1 = qm.stateAt(sodOf(T0 + 65000));
+    check("actuated: 실시간(5초 전)이면 실시간으로 표시, 0.7초 보정 (다음 초록 111초 → 46초 뒤)",
+      st1.source === "live" && st1.reliable && !st1.isGreen && near(st1.nextGreenStart - sodOf(T0 + 65000), 46), J(st1));
+    ch = C.chainFromTrack(tkq, T0 + 90000, sodOf(T0 + 90000), ctxQ);
+    qm = C.makeSignalModel(stable, 31, "Q", null, { strict: true, dow: "mon", chain: ch });
+    check("actuated: 실시간이 20초 넘게 없으면 이어서 계산도 안 함 → 정보 없음",
+      ch === null && qm.stateAt(sodOf(T0 + 90000)).source === "none");
+    const tkg = C.updateTrack(null, grn(0, 12), base100, { biasSec: 0.7 });
+    ch = C.chainFromTrack(tkg, T0 + 2000, sodOf(T0 + 2000), ctxQ);
+    qm = C.makeSignalModel(stable, 31, "Q", null, { strict: true, dow: "mon", chain: ch });
+    st1 = qm.stateAt(sodOf(T0 + 2000));
+    check("actuated: 초록 관측(12초 남음) → 초록 10.7초 남음, 초록 끝 뒤에는 정보 없음",
+      st1.source === "live" && st1.isGreen && near(st1.remaining, 10.7) && qm.stateAt(sodOf(T0 + 13000)).source === "none", J(st1));
     check("주기 추정: 놓친 주기(200초 간격)는 힌트 주기로 나눠 맞춤",
       near(C.estimateCycle([0, 200000, 300000], 100).cycle, 100) && !C.estimateCycle([0, 200000, 300000], 100).irregular);
 
@@ -380,6 +463,49 @@
     const ex = C.buildHistoryExport(hist, nowH);
     check("기록 내보내기(JSON): records 포함, 문자열로 바뀜", ex.app === "GreenWalk" && ex.records["30:P:mon:07"] &&
       JSON.parse(JSON.stringify(ex)).records["30:P:mon:07"].samples === 2);
+
+    // ════════════════ 실제 signal_table.json (13일치 v3) ════════════════
+    if (!realTable) {
+      skip("실제 signal_table.json 값 확인 — 파일을 못 읽음 (웹 서버로 열거나 Chrome --allow-file-access-from-files)");
+    } else {
+      const R = realTable;
+      check("실제 신호표: version 3, 요일 종류 weekday/saturday/sunday",
+        R.version === 3 && J(R.day_types.saturday) === J(["sat"]) && J(R.day_types.sunday) === J(["sun"]) &&
+        R.day_types.weekday.length === 5);
+      const wk = C.scheduleSegment(R, 1179, "ET", "weekday", H8);
+      check("실제 값: 평일 08:00:00 1179 ET → 주기 160초, 박자(phase) 6.3", wk && wk.params.cycle_sec === 160 && near(wk.params.phase_sec, 6.3), J(wk));
+      const wm = C.makeSignalModel(R, 1179, "ET", null, { strict: true, dow: "mon" });
+      const ws = wm.stateAt(H8);
+      check("실제 값: 평일 08:00:00 1179 ET → 다음 초록 08:00:06.3",
+        ws.source === "table" && !ws.isGreen && near(ws.nextGreenStart, H8 + 6.3, 1e-6), J(ws));
+      const su = C.scheduleSegment(R, 1179, "ET", "sunday", 14 * 3600);
+      check("실제 값: 일요일 14:00:00 1179 ET → 주기 160초, 박자 97.5", su && su.params.cycle_sec === 160 && near(su.params.phase_sec, 97.5), J(su));
+      const sm = C.makeSignalModel(R, 1179, "ET", null, { strict: true, dow: "sun" });
+      check("실제 값: 일요일 14:00 모델은 신호표 사용", sm.stateAt(14 * 3600).source === "table");
+      check("실제 값: 915 SW, 1091 WT 는 actuated → 실시간 없으면 정보 없음",
+        C.isActuatedDir(R, 915, "SW") && C.isActuatedDir(R, 1091, "WT") &&
+        C.makeSignalModel(R, 915, "SW", null, { strict: true, dow: "mon" }).stateAt(H8).source === "none" &&
+        C.makeSignalModel(R, 1091, "WT", null, { strict: true, dow: "sun" }).stateAt(14 * 3600).source === "none" &&
+        !C.isActuatedDir(R, 1179, "ET"));
+      check("실제 값: 평일 15:30 1179 ET 는 구간 밖(14:43~16:49) → 정보 없음",
+        C.makeSignalModel(R, 1179, "ET", null, { strict: true, dow: "mon" }).stateAt(15.5 * 3600).source === "none");
+      const tr8 = C.updateTrack(null, { t: Date.UTC(2026, 11, 1, 0, 50), state: "red", remaining: 5 },
+        C.scheduleHint(R, 1179, "ET", "weekday", 9 * 3600 + 3000));  // 09:50 KST (화)
+      const ch8 = C.chainFromTrack(tr8, Date.UTC(2026, 11, 1, 0, 50, 5), 9 * 3600 + 3005,
+        { table: R, id: 1179, dir: "ET", dayType: "weekday", freshSec: 20 });
+      check("실제 값: 평일 09:50 에 잡은 1179 ET 기준점 → 구간 끝 10:00 에서 끊음", !!ch8 &&
+        near(ch8.untilSod, 10 * 3600), J(ch8 && ch8.untilSod));
+      let bad = 0;
+      for (const cw of R.crosswalks) for (const [d, v] of Object.entries(cw.directions)) for (const ty of ["weekday", "saturday", "sunday"]) {
+        for (const x of v.schedules[ty] || []) {
+          const s1 = C.scheduleSegment(R, cw.id, d, ty, x.from_sec);
+          if (!s1 || !(s1.params.green_sec > 0) || s1.params.cycle_sec !== x.cycle_sec) bad++;
+        }
+      }
+      check("실제 신호표: 모든 구간을 읽을 수 있고 초록 시간이 있음", bad === 0, bad);
+      check("config 의 모든 횡단보도·방향이 신호표에 있음", Object.values(CFG.crosswalks).every((cw) =>
+        !!C.scheduleDirection(R, cw.crosswalk_id, cw.direction)));
+    }
 
     // ════════════════ 실시간 값 + 신호표 ════════════════
     const base = { cycle_sec: 100, green_sec: 30, phase_sec: 0 };

@@ -1,0 +1,297 @@
+{
+ "source": "T-Data 신호제어기 신호 및 잔여시간 정보, 2026-11-30(월) 기록",
+ "day_type": "weekday(Monday) - 일요일 데이터로 교체 필요",
+ "days": ["mon"],
+ "days_note": "이 신호표를 쓰는 요일(sun~sat). 앱은 이 요일·정확한 시간대 기록만 예상값으로 보여 줌. 일요일 데이터로 바꾸면 [\"sun\"] 으로.",
+ "how_to_use": "각 시간대에서 하루 중 초(seconds_of_day, KST)가 (seconds_of_day - phase_sec) % cycle_sec == 0 이 되는 순간 보행 초록불이 켜지고 green_sec 동안 유지된다(점멸 포함). 기록이 없는 시간대는 가장 가까운 시간대 값을 쓰거나 '데이터 없음'으로 표시.",
+ "crosswalks": [
+  {
+   "id": 1179,
+   "name": "우장산역 사거리",
+   "map": "④",
+   "lat": 37.5479585,
+   "lon": 126.8363561,
+   "note": "ET/WT = 강서로를 건너는 횡단보도로 추정(북/남 중 어느 쪽인지는 미확인). NT/ST = 옆길을 건너는 횡단보도로 추정.",
+   "directions": {
+    "ET": {
+     "05": {
+      "cycle_sec": 150,
+      "green_sec": 36.0,
+      "phase_sec": 105.7,
+      "samples": 1
+     },
+     "06": {
+      "cycle_sec": 150,
+      "green_sec": 36.0,
+      "phase_sec": 105.7,
+      "samples": 4
+     },
+     "07": {
+      "cycle_sec": 160,
+      "green_sec": 36.0,
+      "phase_sec": 6.7,
+      "samples": 6
+     },
+     "08": {
+      "cycle_sec": 160,
+      "green_sec": 36.0,
+      "phase_sec": 6.7,
+      "samples": 10
+     },
+     "09": {
+      "cycle_sec": 160,
+      "green_sec": 36.0,
+      "phase_sec": 6.7,
+      "samples": 12
+     },
+     "10": {
+      "cycle_sec": 150,
+      "green_sec": 36.0,
+      "phase_sec": 95.7,
+      "samples": 2
+     },
+     "11": {
+      "cycle_sec": 150,
+      "green_sec": 36.0,
+      "phase_sec": 95.7,
+      "samples": 3
+     },
+     "12": {
+      "cycle_sec": 150,
+      "green_sec": 36.0,
+      "phase_sec": 95.7,
+      "samples": 1
+     }
+    },
+    "WT": {
+     "06": {
+      "cycle_sec": 150,
+      "green_sec": 35.0,
+      "phase_sec": 63.7,
+      "samples": 2
+     },
+     "07": {
+      "cycle_sec": 160,
+      "green_sec": 35.0,
+      "phase_sec": 124.7,
+      "samples": 5
+     },
+     "08": {
+      "cycle_sec": 160,
+      "green_sec": 35.0,
+      "phase_sec": 124.7,
+      "samples": 10
+     },
+     "09": {
+      "cycle_sec": 160,
+      "green_sec": 35.0,
+      "phase_sec": 124.7,
+      "samples": 12
+     },
+     "10": {
+      "cycle_sec": 161,
+      "green_sec": 35.0,
+      "phase_sec": 61.7,
+      "samples": 2
+     },
+     "11": {
+      "cycle_sec": 150,
+      "green_sec": 35.0,
+      "phase_sec": 53.7,
+      "samples": 3
+     },
+     "12": {
+      "cycle_sec": 150,
+      "green_sec": 35.0,
+      "phase_sec": 53.7,
+      "samples": 1
+     }
+    },
+    "NT": {
+     "06": {
+      "cycle_sec": 150,
+      "green_sec": 30.0,
+      "phase_sec": 12.7,
+      "samples": 2
+     },
+     "07": {
+      "cycle_sec": 160,
+      "green_sec": 30.0,
+      "phase_sec": 67.7,
+      "samples": 9
+     },
+     "08": {
+      "cycle_sec": 160,
+      "green_sec": 30.0,
+      "phase_sec": 67.7,
+      "samples": 12
+     },
+     "09": {
+      "cycle_sec": 160,
+      "green_sec": 30.0,
+      "phase_sec": 67.7,
+      "samples": 12
+     },
+     "11": {
+      "cycle_sec": 150,
+      "green_sec": 30.0,
+      "phase_sec": 2.7,
+      "samples": 4
+     },
+     "13": {
+      "cycle_sec": 150,
+      "green_sec": 30.0,
+      "phase_sec": 2.7,
+      "samples": 1
+     }
+    },
+    "ST": {
+     "06": {
+      "cycle_sec": 150,
+      "green_sec": 30.0,
+      "phase_sec": 23.7,
+      "samples": 2
+     },
+     "07": {
+      "cycle_sec": 160,
+      "green_sec": 30.0,
+      "phase_sec": 78.7,
+      "samples": 9
+     },
+     "08": {
+      "cycle_sec": 160,
+      "green_sec": 30.0,
+      "phase_sec": 78.7,
+      "samples": 12
+     },
+     "09": {
+      "cycle_sec": 160,
+      "green_sec": 30.0,
+      "phase_sec": 78.7,
+      "samples": 12
+     },
+     "11": {
+      "cycle_sec": 150,
+      "green_sec": 30.0,
+      "phase_sec": 13.7,
+      "samples": 4
+     },
+     "13": {
+      "cycle_sec": 150,
+      "green_sec": 30.0,
+      "phase_sec": 13.7,
+      "samples": 1
+     }
+    }
+   }
+  },
+  {
+   "id": 21179,
+   "name": "우장산역(연동) - 다이소·프라자약국 앞",
+   "map": "③",
+   "lat": 37.54949,
+   "lon": 126.8363497,
+   "note": "길 중간 횡단보도. 1179 ET와 같은 타이밍.",
+   "directions": {
+    "ET": {
+     "06": {
+      "cycle_sec": 150,
+      "green_sec": 36.0,
+      "phase_sec": 105.9,
+      "samples": 3
+     },
+     "07": {
+      "cycle_sec": 160,
+      "green_sec": 36.0,
+      "phase_sec": 6.9,
+      "samples": 9
+     },
+     "08": {
+      "cycle_sec": 160,
+      "green_sec": 36.0,
+      "phase_sec": 6.9,
+      "samples": 14
+     },
+     "09": {
+      "cycle_sec": 160,
+      "green_sec": 36.0,
+      "phase_sec": 6.9,
+      "samples": 12
+     },
+     "10": {
+      "cycle_sec": 150,
+      "green_sec": 36.0,
+      "phase_sec": 95.9,
+      "samples": 4
+     }
+    }
+   }
+  },
+  {
+   "id": 915,
+   "name": "강서성결교회 앞",
+   "map": "⑤",
+   "lat": 37.5459669,
+   "lon": 126.83657,
+   "note": "SW만 규칙적. NT/ET는 불규칙해서 제외.",
+   "directions": {
+    "SW": {
+     "07": {
+      "cycle_sec": 161,
+      "green_sec": 32.5,
+      "phase_sec": 11.8,
+      "samples": 2
+     },
+     "08": {
+      "cycle_sec": 160,
+      "green_sec": 32.0,
+      "phase_sec": 21.3,
+      "samples": 8
+     },
+     "09": {
+      "cycle_sec": 160,
+      "green_sec": 32.0,
+      "phase_sec": 21.6,
+      "samples": 11
+     },
+     "11": {
+      "cycle_sec": 150,
+      "green_sec": 33.0,
+      "phase_sec": 120.7,
+      "samples": 1
+     }
+    }
+   }
+  },
+  {
+   "id": 1091,
+   "name": "내발산초교앞 (① 명덕고교입구 교차로 후보)",
+   "map": "①?",
+   "lat": 37.5508022,
+   "lon": 126.8363575,
+   "note": "① 위치 후보. 경로에서 거의 안 씀.",
+   "directions": {
+    "WT": {
+     "05": {
+      "cycle_sec": 150,
+      "green_sec": 47.0,
+      "phase_sec": 104.3,
+      "samples": 1
+     },
+     "06": {
+      "cycle_sec": 150,
+      "green_sec": 47.0,
+      "phase_sec": 104.3,
+      "samples": 3
+     },
+     "10": {
+      "cycle_sec": 150,
+      "green_sec": 47.0,
+      "phase_sec": 97.4,
+      "samples": 5
+     }
+    }
+   }
+  }
+ ]
+}

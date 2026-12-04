@@ -1,9 +1,45 @@
 {
- "source": "T-Data 신호제어기 신호 및 잔여시간 정보, 2026-11-30(월) 기록",
- "day_type": "weekday(Monday) - 일요일 데이터로 교체 필요",
- "days": ["mon"],
- "days_note": "이 신호표를 쓰는 요일(sun~sat). 앱은 이 요일·정확한 시간대 기록만 예상값으로 보여 줌. 일요일 데이터로 바꾸면 [\"sun\"] 으로.",
- "how_to_use": "각 시간대에서 하루 중 초(seconds_of_day, KST)가 (seconds_of_day - phase_sec) % cycle_sec == 0 이 되는 순간 보행 초록불이 켜지고 green_sec 동안 유지된다(점멸 포함). 기록이 없는 시간대는 가장 가까운 시간대 값을 쓰거나 '데이터 없음'으로 표시.",
+ "version": 3,
+ "source": "T-Data 신호제어기 신호 및 잔여시간 정보 (파일 데이터), 2026-11-14, 2026-11-15, 2026-11-20, 2026-11-21, 2026-11-22, 2026-11-23, 2026-11-26, 2026-11-27, 2026-11-28, 2026-11-29, 2026-11-30, 2026-12-01, 2026-12-02",
+ "day_types": {
+  "weekday": [
+   "mon",
+   "tue",
+   "wed",
+   "thu",
+   "fri"
+  ],
+  "saturday": [
+   "sat"
+  ],
+  "sunday": [
+   "sun"
+  ]
+ },
+ "days_used": {
+  "weekday": [
+   "2026-11-20",
+   "2026-11-23",
+   "2026-11-26",
+   "2026-11-27",
+   "2026-11-30",
+   "2026-12-01",
+   "2026-12-02"
+  ],
+  "saturday": [
+   "2026-11-14",
+   "2026-11-21",
+   "2026-11-28"
+  ],
+  "sunday": [
+   "2026-11-15",
+   "2026-11-22",
+   "2026-11-29"
+  ]
+ },
+ "holidays": "공휴일은 확인 안 됨 → 신호표를 쓰지 말고 \"신호 정보 없음\"으로 처리 권장",
+ "how_to_use": "schedules[요일종류] 의 구간 중 from_sec <= 지금(하루 중 초, KST) < to_sec 인 구간을 찾는다. 그 구간에서 (sod - phase_sec) % cycle_sec == 0 인 순간 보행 초록이 켜지고 green_sec 동안 유지된다. 어느 구간에도 들지 않는 시각은 신호 정보 없음(계획 전환 중이거나 기록 없음, 또는 감응식). phase_sec 에는 잔여시간 보정 +0.7초가 이미 들어 있다.",
+ "validation": "13일 데이터로 같은 요일종류의 다른 날만 써서 실제 초록 시작을 맞혀 본 결과: 1179·21179·3162는 평일 98%, 토 99%, 일 96%가 1초 이내. 915 SW는 74~79%로 감응식 성격 → actuated.",
  "crosswalks": [
   {
    "id": 1179,
@@ -14,173 +50,1070 @@
    "note": "ET/WT = 강서로를 건너는 횡단보도로 추정(북/남 중 어느 쪽인지는 미확인). NT/ST = 옆길을 건너는 횡단보도로 추정.",
    "directions": {
     "ET": {
-     "05": {
-      "cycle_sec": 150,
-      "green_sec": 36.0,
-      "phase_sec": 105.7,
-      "samples": 1
-     },
-     "06": {
-      "cycle_sec": 150,
-      "green_sec": 36.0,
-      "phase_sec": 105.7,
-      "samples": 4
-     },
-     "07": {
-      "cycle_sec": 160,
-      "green_sec": 36.0,
-      "phase_sec": 6.7,
-      "samples": 6
-     },
-     "08": {
-      "cycle_sec": 160,
-      "green_sec": 36.0,
-      "phase_sec": 6.7,
-      "samples": 10
-     },
-     "09": {
-      "cycle_sec": 160,
-      "green_sec": 36.0,
-      "phase_sec": 6.7,
-      "samples": 12
-     },
-     "10": {
-      "cycle_sec": 150,
-      "green_sec": 36.0,
-      "phase_sec": 95.7,
-      "samples": 2
-     },
-     "11": {
-      "cycle_sec": 150,
-      "green_sec": 36.0,
-      "phase_sec": 95.7,
-      "samples": 3
-     },
-     "12": {
-      "cycle_sec": 150,
-      "green_sec": 36.0,
-      "phase_sec": 95.7,
-      "samples": 1
+     "actuated": false,
+     "schedules": {
+      "weekday": [
+       {
+        "from": "00:10",
+        "to": "00:59",
+        "from_sec": 600,
+        "to_sec": 3540,
+        "cycle_sec": 150,
+        "phase_sec": 45.5,
+        "green_sec": 35.5,
+        "days_seen": 5,
+        "days_total": 7
+       },
+       {
+        "from": "01:10",
+        "to": "03:08",
+        "from_sec": 4200,
+        "to_sec": 11280,
+        "cycle_sec": 150,
+        "phase_sec": 105.5,
+        "green_sec": 36.0,
+        "days_seen": 7,
+        "days_total": 7
+       },
+       {
+        "from": "03:41",
+        "to": "07:04",
+        "from_sec": 13260,
+        "to_sec": 25440,
+        "cycle_sec": 150,
+        "phase_sec": 105.4,
+        "green_sec": 35.9,
+        "days_seen": 6,
+        "days_total": 7
+       },
+       {
+        "from": "07:07",
+        "to": "10:00",
+        "from_sec": 25620,
+        "to_sec": 36000,
+        "cycle_sec": 160,
+        "phase_sec": 6.3,
+        "green_sec": 35.9,
+        "days_seen": 5,
+        "days_total": 7
+       },
+       {
+        "from": "10:12",
+        "to": "13:00",
+        "from_sec": 36720,
+        "to_sec": 46800,
+        "cycle_sec": 150,
+        "phase_sec": 95.4,
+        "green_sec": 36.1,
+        "days_seen": 6,
+        "days_total": 7
+       },
+       {
+        "from": "13:19",
+        "to": "14:43",
+        "from_sec": 47940,
+        "to_sec": 52980,
+        "cycle_sec": 160,
+        "phase_sec": 97.4,
+        "green_sec": 36.1,
+        "days_seen": 6,
+        "days_total": 7
+       },
+       {
+        "from": "16:49",
+        "to": "17:02",
+        "from_sec": 60540,
+        "to_sec": 61320,
+        "cycle_sec": 160,
+        "phase_sec": 97.4,
+        "green_sec": 36.1,
+        "days_seen": 3,
+        "days_total": 7
+       },
+       {
+        "from": "17:13",
+        "to": "21:24",
+        "from_sec": 61980,
+        "to_sec": 77040,
+        "cycle_sec": 160,
+        "phase_sec": 27.0,
+        "green_sec": 36.0,
+        "days_seen": 6,
+        "days_total": 7
+       }
+      ],
+      "saturday": [
+       {
+        "from": "00:06",
+        "to": "00:59",
+        "from_sec": 360,
+        "to_sec": 3540,
+        "cycle_sec": 150,
+        "phase_sec": 100.9,
+        "green_sec": 36.0,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "01:03",
+        "to": "02:49",
+        "from_sec": 3780,
+        "to_sec": 10140,
+        "cycle_sec": 150,
+        "phase_sec": 104.9,
+        "green_sec": 36.0,
+        "days_seen": 3,
+        "days_total": 3
+       },
+       {
+        "from": "02:49",
+        "to": "05:31",
+        "from_sec": 10140,
+        "to_sec": 19860,
+        "cycle_sec": 150,
+        "phase_sec": 105.4,
+        "green_sec": 36.2,
+        "days_seen": 3,
+        "days_total": 3
+       },
+       {
+        "from": "05:39",
+        "to": "08:31",
+        "from_sec": 20340,
+        "to_sec": 30660,
+        "cycle_sec": 150,
+        "phase_sec": 95.6,
+        "green_sec": 36.0,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "08:41",
+        "to": "13:01",
+        "from_sec": 31260,
+        "to_sec": 46860,
+        "cycle_sec": 160,
+        "phase_sec": 1.6,
+        "green_sec": 36.0,
+        "days_seen": 3,
+        "days_total": 3
+       },
+       {
+        "from": "13:16",
+        "to": "14:24",
+        "from_sec": 47760,
+        "to_sec": 51840,
+        "cycle_sec": 160,
+        "phase_sec": 97.6,
+        "green_sec": 36.0,
+        "days_seen": 3,
+        "days_total": 3
+       },
+       {
+        "from": "19:14",
+        "to": "19:55",
+        "from_sec": 69240,
+        "to_sec": 71700,
+        "cycle_sec": 150,
+        "phase_sec": 45.4,
+        "green_sec": 36.0,
+        "days_seen": 1,
+        "days_total": 3
+       }
+      ],
+      "sunday": [
+       {
+        "from": "00:02",
+        "to": "00:53",
+        "from_sec": 120,
+        "to_sec": 3180,
+        "cycle_sec": 150,
+        "phase_sec": 101.3,
+        "green_sec": 36.0,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "05:11",
+        "to": "05:58",
+        "from_sec": 18660,
+        "to_sec": 21480,
+        "cycle_sec": 150,
+        "phase_sec": 105.6,
+        "green_sec": 36.0,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "06:08",
+        "to": "09:01",
+        "from_sec": 22080,
+        "to_sec": 32460,
+        "cycle_sec": 150,
+        "phase_sec": 129.6,
+        "green_sec": 36.0,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "09:11",
+        "to": "12:03",
+        "from_sec": 33060,
+        "to_sec": 43380,
+        "cycle_sec": 150,
+        "phase_sec": 95.6,
+        "green_sec": 36.0,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "12:07",
+        "to": "15:39",
+        "from_sec": 43620,
+        "to_sec": 56340,
+        "cycle_sec": 160,
+        "phase_sec": 97.5,
+        "green_sec": 36.0,
+        "days_seen": 3,
+        "days_total": 3
+       },
+       {
+        "from": "17:05",
+        "to": "19:00",
+        "from_sec": 61500,
+        "to_sec": 68400,
+        "cycle_sec": 160,
+        "phase_sec": 96.9,
+        "green_sec": 36.0,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "19:11",
+        "to": "22:00",
+        "from_sec": 69060,
+        "to_sec": 79200,
+        "cycle_sec": 160,
+        "phase_sec": 9.5,
+        "green_sec": 35.5,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "22:25",
+        "to": "22:43",
+        "from_sec": 80700,
+        "to_sec": 81780,
+        "cycle_sec": 150,
+        "phase_sec": 101.8,
+        "green_sec": 35.0,
+        "days_seen": 1,
+        "days_total": 3
+       }
+      ]
      }
     },
     "WT": {
-     "06": {
-      "cycle_sec": 150,
-      "green_sec": 35.0,
-      "phase_sec": 63.7,
-      "samples": 2
-     },
-     "07": {
-      "cycle_sec": 160,
-      "green_sec": 35.0,
-      "phase_sec": 124.7,
-      "samples": 5
-     },
-     "08": {
-      "cycle_sec": 160,
-      "green_sec": 35.0,
-      "phase_sec": 124.7,
-      "samples": 10
-     },
-     "09": {
-      "cycle_sec": 160,
-      "green_sec": 35.0,
-      "phase_sec": 124.7,
-      "samples": 12
-     },
-     "10": {
-      "cycle_sec": 161,
-      "green_sec": 35.0,
-      "phase_sec": 61.7,
-      "samples": 2
-     },
-     "11": {
-      "cycle_sec": 150,
-      "green_sec": 35.0,
-      "phase_sec": 53.7,
-      "samples": 3
-     },
-     "12": {
-      "cycle_sec": 150,
-      "green_sec": 35.0,
-      "phase_sec": 53.7,
-      "samples": 1
+     "actuated": false,
+     "schedules": {
+      "weekday": [
+       {
+        "from": "00:10",
+        "to": "01:00",
+        "from_sec": 600,
+        "to_sec": 3600,
+        "cycle_sec": 150,
+        "phase_sec": 3.5,
+        "green_sec": 34.8,
+        "days_seen": 5,
+        "days_total": 7
+       },
+       {
+        "from": "01:11",
+        "to": "02:52",
+        "from_sec": 4260,
+        "to_sec": 10320,
+        "cycle_sec": 150,
+        "phase_sec": 63.5,
+        "green_sec": 35.0,
+        "days_seen": 7,
+        "days_total": 7
+       },
+       {
+        "from": "03:41",
+        "to": "03:56",
+        "from_sec": 13260,
+        "to_sec": 14160,
+        "cycle_sec": 150,
+        "phase_sec": 63.3,
+        "green_sec": 34.9,
+        "days_seen": 3,
+        "days_total": 7
+       },
+       {
+        "from": "04:30",
+        "to": "07:03",
+        "from_sec": 16200,
+        "to_sec": 25380,
+        "cycle_sec": 150,
+        "phase_sec": 63.4,
+        "green_sec": 34.9,
+        "days_seen": 6,
+        "days_total": 7
+       },
+       {
+        "from": "07:06",
+        "to": "09:59",
+        "from_sec": 25560,
+        "to_sec": 35940,
+        "cycle_sec": 160,
+        "phase_sec": 124.3,
+        "green_sec": 34.9,
+        "days_seen": 5,
+        "days_total": 7
+       },
+       {
+        "from": "10:12",
+        "to": "13:01",
+        "from_sec": 36720,
+        "to_sec": 46860,
+        "cycle_sec": 150,
+        "phase_sec": 53.5,
+        "green_sec": 34.8,
+        "days_seen": 6,
+        "days_total": 7
+       },
+       {
+        "from": "13:18",
+        "to": "15:14",
+        "from_sec": 47880,
+        "to_sec": 54840,
+        "cycle_sec": 160,
+        "phase_sec": 55.5,
+        "green_sec": 34.9,
+        "days_seen": 6,
+        "days_total": 7
+       },
+       {
+        "from": "17:12",
+        "to": "21:37",
+        "from_sec": 61920,
+        "to_sec": 77820,
+        "cycle_sec": 160,
+        "phase_sec": 145.0,
+        "green_sec": 35.0,
+        "days_seen": 6,
+        "days_total": 7
+       }
+      ],
+      "saturday": [
+       {
+        "from": "00:10",
+        "to": "00:59",
+        "from_sec": 600,
+        "to_sec": 3540,
+        "cycle_sec": 150,
+        "phase_sec": 58.9,
+        "green_sec": 35.0,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "01:07",
+        "to": "05:33",
+        "from_sec": 4020,
+        "to_sec": 19980,
+        "cycle_sec": 150,
+        "phase_sec": 62.9,
+        "green_sec": 35.0,
+        "days_seen": 3,
+        "days_total": 3
+       },
+       {
+        "from": "05:40",
+        "to": "08:31",
+        "from_sec": 20400,
+        "to_sec": 30660,
+        "cycle_sec": 150,
+        "phase_sec": 53.6,
+        "green_sec": 35.0,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "08:40",
+        "to": "13:01",
+        "from_sec": 31200,
+        "to_sec": 46860,
+        "cycle_sec": 160,
+        "phase_sec": 119.6,
+        "green_sec": 35.0,
+        "days_seen": 3,
+        "days_total": 3
+       },
+       {
+        "from": "13:15",
+        "to": "14:24",
+        "from_sec": 47700,
+        "to_sec": 51840,
+        "cycle_sec": 160,
+        "phase_sec": 55.6,
+        "green_sec": 35.0,
+        "days_seen": 3,
+        "days_total": 3
+       },
+       {
+        "from": "19:10",
+        "to": "19:54",
+        "from_sec": 69000,
+        "to_sec": 71640,
+        "cycle_sec": 150,
+        "phase_sec": 3.4,
+        "green_sec": 35.0,
+        "days_seen": 1,
+        "days_total": 3
+       },
+       {
+        "from": "20:42",
+        "to": "21:33",
+        "from_sec": 74520,
+        "to_sec": 77580,
+        "cycle_sec": 150,
+        "phase_sec": 3.4,
+        "green_sec": 35.0,
+        "days_seen": 1,
+        "days_total": 3
+       }
+      ],
+      "sunday": [
+       {
+        "from": "00:03",
+        "to": "00:52",
+        "from_sec": 180,
+        "to_sec": 3120,
+        "cycle_sec": 150,
+        "phase_sec": 59.3,
+        "green_sec": 35.0,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "01:43",
+        "to": "01:55",
+        "from_sec": 6180,
+        "to_sec": 6900,
+        "cycle_sec": 150,
+        "phase_sec": 63.3,
+        "green_sec": 35.0,
+        "days_seen": 1,
+        "days_total": 3
+       },
+       {
+        "from": "05:10",
+        "to": "05:43",
+        "from_sec": 18600,
+        "to_sec": 20580,
+        "cycle_sec": 150,
+        "phase_sec": 63.6,
+        "green_sec": 35.0,
+        "days_seen": 1,
+        "days_total": 3
+       },
+       {
+        "from": "06:08",
+        "to": "08:59",
+        "from_sec": 22080,
+        "to_sec": 32340,
+        "cycle_sec": 150,
+        "phase_sec": 87.6,
+        "green_sec": 35.0,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "09:10",
+        "to": "12:01",
+        "from_sec": 33000,
+        "to_sec": 43260,
+        "cycle_sec": 150,
+        "phase_sec": 53.6,
+        "green_sec": 35.0,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "12:08",
+        "to": "16:10",
+        "from_sec": 43680,
+        "to_sec": 58200,
+        "cycle_sec": 160,
+        "phase_sec": 55.5,
+        "green_sec": 35.0,
+        "days_seen": 3,
+        "days_total": 3
+       },
+       {
+        "from": "17:02",
+        "to": "18:59",
+        "from_sec": 61320,
+        "to_sec": 68340,
+        "cycle_sec": 160,
+        "phase_sec": 54.9,
+        "green_sec": 35.0,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "19:11",
+        "to": "21:49",
+        "from_sec": 69060,
+        "to_sec": 78540,
+        "cycle_sec": 160,
+        "phase_sec": 127.0,
+        "green_sec": 34.9,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "22:25",
+        "to": "22:42",
+        "from_sec": 80700,
+        "to_sec": 81720,
+        "cycle_sec": 150,
+        "phase_sec": 59.0,
+        "green_sec": 35.0,
+        "days_seen": 1,
+        "days_total": 3
+       }
+      ]
      }
     },
     "NT": {
-     "06": {
-      "cycle_sec": 150,
-      "green_sec": 30.0,
-      "phase_sec": 12.7,
-      "samples": 2
-     },
-     "07": {
-      "cycle_sec": 160,
-      "green_sec": 30.0,
-      "phase_sec": 67.7,
-      "samples": 9
-     },
-     "08": {
-      "cycle_sec": 160,
-      "green_sec": 30.0,
-      "phase_sec": 67.7,
-      "samples": 12
-     },
-     "09": {
-      "cycle_sec": 160,
-      "green_sec": 30.0,
-      "phase_sec": 67.7,
-      "samples": 12
-     },
-     "11": {
-      "cycle_sec": 150,
-      "green_sec": 30.0,
-      "phase_sec": 2.7,
-      "samples": 4
-     },
-     "13": {
-      "cycle_sec": 150,
-      "green_sec": 30.0,
-      "phase_sec": 2.7,
-      "samples": 1
+     "actuated": false,
+     "schedules": {
+      "weekday": [
+       {
+        "from": "00:08",
+        "to": "01:00",
+        "from_sec": 480,
+        "to_sec": 3600,
+        "cycle_sec": 150,
+        "phase_sec": 102.3,
+        "green_sec": 30.2,
+        "days_seen": 5,
+        "days_total": 7
+       },
+       {
+        "from": "01:11",
+        "to": "02:47",
+        "from_sec": 4260,
+        "to_sec": 10020,
+        "cycle_sec": 150,
+        "phase_sec": 12.6,
+        "green_sec": 29.7,
+        "days_seen": 7,
+        "days_total": 7
+       },
+       {
+        "from": "03:42",
+        "to": "07:01",
+        "from_sec": 13320,
+        "to_sec": 25260,
+        "cycle_sec": 150,
+        "phase_sec": 12.4,
+        "green_sec": 30.0,
+        "days_seen": 6,
+        "days_total": 7
+       },
+       {
+        "from": "07:08",
+        "to": "09:58",
+        "from_sec": 25680,
+        "to_sec": 35880,
+        "cycle_sec": 160,
+        "phase_sec": 67.3,
+        "green_sec": 30.1,
+        "days_seen": 5,
+        "days_total": 7
+       },
+       {
+        "from": "10:10",
+        "to": "12:59",
+        "from_sec": 36600,
+        "to_sec": 46740,
+        "cycle_sec": 150,
+        "phase_sec": 2.4,
+        "green_sec": 30.1,
+        "days_seen": 6,
+        "days_total": 7
+       },
+       {
+        "from": "13:16",
+        "to": "14:47",
+        "from_sec": 47760,
+        "to_sec": 53220,
+        "cycle_sec": 160,
+        "phase_sec": 156.5,
+        "green_sec": 30.0,
+        "days_seen": 6,
+        "days_total": 7
+       },
+       {
+        "from": "17:07",
+        "to": "21:38",
+        "from_sec": 61620,
+        "to_sec": 77880,
+        "cycle_sec": 160,
+        "phase_sec": 86.0,
+        "green_sec": 30.1,
+        "days_seen": 6,
+        "days_total": 7
+       }
+      ],
+      "saturday": [
+       {
+        "from": "00:09",
+        "to": "00:59",
+        "from_sec": 540,
+        "to_sec": 3540,
+        "cycle_sec": 150,
+        "phase_sec": 7.9,
+        "green_sec": 30.0,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "01:05",
+        "to": "04:14",
+        "from_sec": 3900,
+        "to_sec": 15240,
+        "cycle_sec": 150,
+        "phase_sec": 11.9,
+        "green_sec": 30.0,
+        "days_seen": 3,
+        "days_total": 3
+       },
+       {
+        "from": "04:48",
+        "to": "05:31",
+        "from_sec": 17280,
+        "to_sec": 19860,
+        "cycle_sec": 150,
+        "phase_sec": 12.7,
+        "green_sec": 29.9,
+        "days_seen": 3,
+        "days_total": 3
+       },
+       {
+        "from": "05:42",
+        "to": "08:30",
+        "from_sec": 20520,
+        "to_sec": 30600,
+        "cycle_sec": 150,
+        "phase_sec": 2.6,
+        "green_sec": 30.0,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "08:38",
+        "to": "13:01",
+        "from_sec": 31080,
+        "to_sec": 46860,
+        "cycle_sec": 160,
+        "phase_sec": 62.6,
+        "green_sec": 30.0,
+        "days_seen": 3,
+        "days_total": 3
+       },
+       {
+        "from": "13:13",
+        "to": "14:25",
+        "from_sec": 47580,
+        "to_sec": 51900,
+        "cycle_sec": 160,
+        "phase_sec": 156.6,
+        "green_sec": 30.0,
+        "days_seen": 3,
+        "days_total": 3
+       },
+       {
+        "from": "19:11",
+        "to": "19:28",
+        "from_sec": 69060,
+        "to_sec": 70080,
+        "cycle_sec": 150,
+        "phase_sec": 102.4,
+        "green_sec": 30.0,
+        "days_seen": 1,
+        "days_total": 3
+       },
+       {
+        "from": "20:18",
+        "to": "20:43",
+        "from_sec": 73080,
+        "to_sec": 74580,
+        "cycle_sec": 150,
+        "phase_sec": 102.4,
+        "green_sec": 30.0,
+        "days_seen": 1,
+        "days_total": 3
+       }
+      ],
+      "sunday": [
+       {
+        "from": "00:02",
+        "to": "00:59",
+        "from_sec": 120,
+        "to_sec": 3540,
+        "cycle_sec": 150,
+        "phase_sec": 8.3,
+        "green_sec": 30.0,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "01:33",
+        "to": "01:48",
+        "from_sec": 5580,
+        "to_sec": 6480,
+        "cycle_sec": 150,
+        "phase_sec": 12.4,
+        "green_sec": 30.1,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "06:08",
+        "to": "08:59",
+        "from_sec": 22080,
+        "to_sec": 32340,
+        "cycle_sec": 150,
+        "phase_sec": 36.6,
+        "green_sec": 30.0,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "09:11",
+        "to": "12:01",
+        "from_sec": 33060,
+        "to_sec": 43260,
+        "cycle_sec": 150,
+        "phase_sec": 2.6,
+        "green_sec": 30.0,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "12:08",
+        "to": "16:01",
+        "from_sec": 43680,
+        "to_sec": 57660,
+        "cycle_sec": 160,
+        "phase_sec": 156.5,
+        "green_sec": 30.0,
+        "days_seen": 3,
+        "days_total": 3
+       },
+       {
+        "from": "16:50",
+        "to": "18:41",
+        "from_sec": 60600,
+        "to_sec": 67260,
+        "cycle_sec": 160,
+        "phase_sec": 155.9,
+        "green_sec": 30.0,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "19:13",
+        "to": "21:49",
+        "from_sec": 69180,
+        "to_sec": 78540,
+        "cycle_sec": 160,
+        "phase_sec": 71.9,
+        "green_sec": 30.1,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "22:25",
+        "to": "22:43",
+        "from_sec": 80700,
+        "to_sec": 81780,
+        "cycle_sec": 150,
+        "phase_sec": 8.8,
+        "green_sec": 29.0,
+        "days_seen": 1,
+        "days_total": 3
+       }
+      ]
      }
     },
     "ST": {
-     "06": {
-      "cycle_sec": 150,
-      "green_sec": 30.0,
-      "phase_sec": 23.7,
-      "samples": 2
-     },
-     "07": {
-      "cycle_sec": 160,
-      "green_sec": 30.0,
-      "phase_sec": 78.7,
-      "samples": 9
-     },
-     "08": {
-      "cycle_sec": 160,
-      "green_sec": 30.0,
-      "phase_sec": 78.7,
-      "samples": 12
-     },
-     "09": {
-      "cycle_sec": 160,
-      "green_sec": 30.0,
-      "phase_sec": 78.7,
-      "samples": 12
-     },
-     "11": {
-      "cycle_sec": 150,
-      "green_sec": 30.0,
-      "phase_sec": 13.7,
-      "samples": 4
-     },
-     "13": {
-      "cycle_sec": 150,
-      "green_sec": 30.0,
-      "phase_sec": 13.7,
-      "samples": 1
+     "actuated": false,
+     "schedules": {
+      "weekday": [
+       {
+        "from": "00:09",
+        "to": "01:00",
+        "from_sec": 540,
+        "to_sec": 3600,
+        "cycle_sec": 150,
+        "phase_sec": 113.3,
+        "green_sec": 30.2,
+        "days_seen": 5,
+        "days_total": 7
+       },
+       {
+        "from": "01:11",
+        "to": "02:47",
+        "from_sec": 4260,
+        "to_sec": 10020,
+        "cycle_sec": 150,
+        "phase_sec": 23.5,
+        "green_sec": 29.9,
+        "days_seen": 7,
+        "days_total": 7
+       },
+       {
+        "from": "03:42",
+        "to": "06:58",
+        "from_sec": 13320,
+        "to_sec": 25080,
+        "cycle_sec": 150,
+        "phase_sec": 23.4,
+        "green_sec": 29.9,
+        "days_seen": 6,
+        "days_total": 7
+       },
+       {
+        "from": "07:08",
+        "to": "09:58",
+        "from_sec": 25680,
+        "to_sec": 35880,
+        "cycle_sec": 160,
+        "phase_sec": 78.3,
+        "green_sec": 30.0,
+        "days_seen": 5,
+        "days_total": 7
+       },
+       {
+        "from": "10:11",
+        "to": "13:00",
+        "from_sec": 36660,
+        "to_sec": 46800,
+        "cycle_sec": 150,
+        "phase_sec": 13.4,
+        "green_sec": 29.9,
+        "days_seen": 6,
+        "days_total": 7
+       },
+       {
+        "from": "13:17",
+        "to": "14:43",
+        "from_sec": 47820,
+        "to_sec": 52980,
+        "cycle_sec": 160,
+        "phase_sec": 18.5,
+        "green_sec": 29.8,
+        "days_seen": 6,
+        "days_total": 7
+       },
+       {
+        "from": "17:08",
+        "to": "21:36",
+        "from_sec": 61680,
+        "to_sec": 77760,
+        "cycle_sec": 160,
+        "phase_sec": 108.0,
+        "green_sec": 30.0,
+        "days_seen": 6,
+        "days_total": 7
+       }
+      ],
+      "saturday": [
+       {
+        "from": "00:09",
+        "to": "01:00",
+        "from_sec": 540,
+        "to_sec": 3600,
+        "cycle_sec": 150,
+        "phase_sec": 18.9,
+        "green_sec": 30.0,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "01:05",
+        "to": "04:14",
+        "from_sec": 3900,
+        "to_sec": 15240,
+        "cycle_sec": 150,
+        "phase_sec": 22.9,
+        "green_sec": 30.0,
+        "days_seen": 3,
+        "days_total": 3
+       },
+       {
+        "from": "04:48",
+        "to": "05:31",
+        "from_sec": 17280,
+        "to_sec": 19860,
+        "cycle_sec": 150,
+        "phase_sec": 23.7,
+        "green_sec": 29.9,
+        "days_seen": 3,
+        "days_total": 3
+       },
+       {
+        "from": "05:42",
+        "to": "08:30",
+        "from_sec": 20520,
+        "to_sec": 30600,
+        "cycle_sec": 150,
+        "phase_sec": 13.6,
+        "green_sec": 30.0,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "08:39",
+        "to": "13:01",
+        "from_sec": 31140,
+        "to_sec": 46860,
+        "cycle_sec": 160,
+        "phase_sec": 73.6,
+        "green_sec": 30.0,
+        "days_seen": 3,
+        "days_total": 3
+       },
+       {
+        "from": "13:13",
+        "to": "14:17",
+        "from_sec": 47580,
+        "to_sec": 51420,
+        "cycle_sec": 160,
+        "phase_sec": 18.6,
+        "green_sec": 30.0,
+        "days_seen": 3,
+        "days_total": 3
+       },
+       {
+        "from": "19:11",
+        "to": "19:28",
+        "from_sec": 69060,
+        "to_sec": 70080,
+        "cycle_sec": 150,
+        "phase_sec": 113.4,
+        "green_sec": 30.0,
+        "days_seen": 1,
+        "days_total": 3
+       },
+       {
+        "from": "20:18",
+        "to": "20:43",
+        "from_sec": 73080,
+        "to_sec": 74580,
+        "cycle_sec": 150,
+        "phase_sec": 113.4,
+        "green_sec": 30.0,
+        "days_seen": 1,
+        "days_total": 3
+       }
+      ],
+      "sunday": [
+       {
+        "from": "00:02",
+        "to": "00:59",
+        "from_sec": 120,
+        "to_sec": 3540,
+        "cycle_sec": 150,
+        "phase_sec": 19.3,
+        "green_sec": 30.0,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "01:33",
+        "to": "01:48",
+        "from_sec": 5580,
+        "to_sec": 6480,
+        "cycle_sec": 150,
+        "phase_sec": 23.4,
+        "green_sec": 29.9,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "06:08",
+        "to": "08:59",
+        "from_sec": 22080,
+        "to_sec": 32340,
+        "cycle_sec": 150,
+        "phase_sec": 47.6,
+        "green_sec": 30.0,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "09:11",
+        "to": "12:01",
+        "from_sec": 33060,
+        "to_sec": 43260,
+        "cycle_sec": 150,
+        "phase_sec": 13.6,
+        "green_sec": 30.0,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "12:08",
+        "to": "16:15",
+        "from_sec": 43680,
+        "to_sec": 58500,
+        "cycle_sec": 160,
+        "phase_sec": 18.5,
+        "green_sec": 30.0,
+        "days_seen": 3,
+        "days_total": 3
+       },
+       {
+        "from": "17:04",
+        "to": "18:41",
+        "from_sec": 61440,
+        "to_sec": 67260,
+        "cycle_sec": 160,
+        "phase_sec": 17.9,
+        "green_sec": 30.0,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "19:13",
+        "to": "21:49",
+        "from_sec": 69180,
+        "to_sec": 78540,
+        "cycle_sec": 160,
+        "phase_sec": 82.9,
+        "green_sec": 30.6,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "22:25",
+        "to": "22:43",
+        "from_sec": 80700,
+        "to_sec": 81780,
+        "cycle_sec": 150,
+        "phase_sec": 19.8,
+        "green_sec": 29.0,
+        "days_seen": 1,
+        "days_total": 3
+       }
+      ]
      }
     }
    }
@@ -194,35 +1127,267 @@
    "note": "길 중간 횡단보도. 1179 ET와 같은 타이밍.",
    "directions": {
     "ET": {
-     "06": {
-      "cycle_sec": 150,
-      "green_sec": 36.0,
-      "phase_sec": 105.9,
-      "samples": 3
-     },
-     "07": {
-      "cycle_sec": 160,
-      "green_sec": 36.0,
-      "phase_sec": 6.9,
-      "samples": 9
-     },
-     "08": {
-      "cycle_sec": 160,
-      "green_sec": 36.0,
-      "phase_sec": 6.9,
-      "samples": 14
-     },
-     "09": {
-      "cycle_sec": 160,
-      "green_sec": 36.0,
-      "phase_sec": 6.9,
-      "samples": 12
-     },
-     "10": {
-      "cycle_sec": 150,
-      "green_sec": 36.0,
-      "phase_sec": 95.9,
-      "samples": 4
+     "actuated": false,
+     "schedules": {
+      "weekday": [
+       {
+        "from": "00:11",
+        "to": "01:00",
+        "from_sec": 660,
+        "to_sec": 3600,
+        "cycle_sec": 150,
+        "phase_sec": 45.5,
+        "green_sec": 36.2,
+        "days_seen": 6,
+        "days_total": 7
+       },
+       {
+        "from": "01:13",
+        "to": "06:59",
+        "from_sec": 4380,
+        "to_sec": 25140,
+        "cycle_sec": 150,
+        "phase_sec": 105.4,
+        "green_sec": 36.0,
+        "days_seen": 7,
+        "days_total": 7
+       },
+       {
+        "from": "07:07",
+        "to": "10:00",
+        "from_sec": 25620,
+        "to_sec": 36000,
+        "cycle_sec": 160,
+        "phase_sec": 6.3,
+        "green_sec": 35.9,
+        "days_seen": 7,
+        "days_total": 7
+       },
+       {
+        "from": "10:12",
+        "to": "12:59",
+        "from_sec": 36720,
+        "to_sec": 46740,
+        "cycle_sec": 150,
+        "phase_sec": 95.4,
+        "green_sec": 36.1,
+        "days_seen": 6,
+        "days_total": 7
+       },
+       {
+        "from": "13:14",
+        "to": "15:10",
+        "from_sec": 47640,
+        "to_sec": 54600,
+        "cycle_sec": 160,
+        "phase_sec": 97.4,
+        "green_sec": 36.0,
+        "days_seen": 5,
+        "days_total": 7
+       },
+       {
+        "from": "16:13",
+        "to": "17:00",
+        "from_sec": 58380,
+        "to_sec": 61200,
+        "cycle_sec": 160,
+        "phase_sec": 97.1,
+        "green_sec": 36.2,
+        "days_seen": 4,
+        "days_total": 7
+       },
+       {
+        "from": "17:13",
+        "to": "21:24",
+        "from_sec": 61980,
+        "to_sec": 77040,
+        "cycle_sec": 160,
+        "phase_sec": 27.0,
+        "green_sec": 36.0,
+        "days_seen": 6,
+        "days_total": 7
+       }
+      ],
+      "saturday": [
+       {
+        "from": "00:08",
+        "to": "00:59",
+        "from_sec": 480,
+        "to_sec": 3540,
+        "cycle_sec": 150,
+        "phase_sec": 100.9,
+        "green_sec": 36.0,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "01:06",
+        "to": "02:37",
+        "from_sec": 3960,
+        "to_sec": 9420,
+        "cycle_sec": 150,
+        "phase_sec": 104.9,
+        "green_sec": 36.0,
+        "days_seen": 3,
+        "days_total": 3
+       },
+       {
+        "from": "02:37",
+        "to": "04:03",
+        "from_sec": 9420,
+        "to_sec": 14580,
+        "cycle_sec": 150,
+        "phase_sec": 104.9,
+        "green_sec": 36.0,
+        "days_seen": 3,
+        "days_total": 3
+       },
+       {
+        "from": "04:49",
+        "to": "05:31",
+        "from_sec": 17340,
+        "to_sec": 19860,
+        "cycle_sec": 150,
+        "phase_sec": 105.7,
+        "green_sec": 35.9,
+        "days_seen": 3,
+        "days_total": 3
+       },
+       {
+        "from": "05:37",
+        "to": "08:31",
+        "from_sec": 20220,
+        "to_sec": 30660,
+        "cycle_sec": 150,
+        "phase_sec": 95.6,
+        "green_sec": 36.0,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "08:40",
+        "to": "13:01",
+        "from_sec": 31200,
+        "to_sec": 46860,
+        "cycle_sec": 160,
+        "phase_sec": 1.6,
+        "green_sec": 36.0,
+        "days_seen": 3,
+        "days_total": 3
+       },
+       {
+        "from": "13:14",
+        "to": "14:08",
+        "from_sec": 47640,
+        "to_sec": 50880,
+        "cycle_sec": 160,
+        "phase_sec": 97.5,
+        "green_sec": 36.0,
+        "days_seen": 3,
+        "days_total": 3
+       },
+       {
+        "from": "18:41",
+        "to": "19:00",
+        "from_sec": 67260,
+        "to_sec": 68400,
+        "cycle_sec": 160,
+        "phase_sec": 27.4,
+        "green_sec": 36.0,
+        "days_seen": 1,
+        "days_total": 3
+       }
+      ],
+      "sunday": [
+       {
+        "from": "00:02",
+        "to": "01:04",
+        "from_sec": 120,
+        "to_sec": 3840,
+        "cycle_sec": 150,
+        "phase_sec": 101.5,
+        "green_sec": 35.8,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "01:11",
+        "to": "01:28",
+        "from_sec": 4260,
+        "to_sec": 5280,
+        "cycle_sec": 150,
+        "phase_sec": 105.6,
+        "green_sec": 36.0,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "06:11",
+        "to": "09:04",
+        "from_sec": 22260,
+        "to_sec": 32640,
+        "cycle_sec": 150,
+        "phase_sec": 129.5,
+        "green_sec": 36.0,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "09:08",
+        "to": "12:01",
+        "from_sec": 32880,
+        "to_sec": 43260,
+        "cycle_sec": 150,
+        "phase_sec": 95.5,
+        "green_sec": 36.0,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "12:09",
+        "to": "13:02",
+        "from_sec": 43740,
+        "to_sec": 46920,
+        "cycle_sec": 160,
+        "phase_sec": 97.5,
+        "green_sec": 35.9,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "13:35",
+        "to": "15:01",
+        "from_sec": 48900,
+        "to_sec": 54060,
+        "cycle_sec": 160,
+        "phase_sec": 97.4,
+        "green_sec": 36.0,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "17:21",
+        "to": "19:00",
+        "from_sec": 62460,
+        "to_sec": 68400,
+        "cycle_sec": 160,
+        "phase_sec": 96.9,
+        "green_sec": 36.0,
+        "days_seen": 3,
+        "days_total": 3
+       },
+       {
+        "from": "19:11",
+        "to": "21:12",
+        "from_sec": 69060,
+        "to_sec": 76320,
+        "cycle_sec": 160,
+        "phase_sec": 9.0,
+        "green_sec": 36.1,
+        "days_seen": 2,
+        "days_total": 3
+       }
+      ]
      }
     }
    }
@@ -233,32 +1398,347 @@
    "map": "⑤",
    "lat": 37.5459669,
    "lon": 126.83657,
-   "note": "SW만 규칙적. NT/ET는 불규칙해서 제외.",
+   "note": "SW만 규칙적. NT/ET는 불규칙해서 제외. / 13일 검증: 1초 이내 74~79%, 가끔 70초 넘게 어긋남 → 감응식으로 보고 예측에 쓰지 않음(실시간만).",
    "directions": {
     "SW": {
-     "07": {
-      "cycle_sec": 161,
-      "green_sec": 32.5,
-      "phase_sec": 11.8,
-      "samples": 2
-     },
-     "08": {
-      "cycle_sec": 160,
-      "green_sec": 32.0,
-      "phase_sec": 21.3,
-      "samples": 8
-     },
-     "09": {
-      "cycle_sec": 160,
-      "green_sec": 32.0,
-      "phase_sec": 21.6,
-      "samples": 11
-     },
-     "11": {
-      "cycle_sec": 150,
-      "green_sec": 33.0,
-      "phase_sec": 120.7,
-      "samples": 1
+     "actuated": true,
+     "schedules": {
+      "weekday": [
+       {
+        "from": "00:09",
+        "to": "01:04",
+        "from_sec": 540,
+        "to_sec": 3840,
+        "cycle_sec": 150,
+        "phase_sec": 61.2,
+        "green_sec": 32.7,
+        "days_seen": 6,
+        "days_total": 7
+       },
+       {
+        "from": "01:20",
+        "to": "06:58",
+        "from_sec": 4800,
+        "to_sec": 25080,
+        "cycle_sec": 150,
+        "phase_sec": 146.2,
+        "green_sec": 32.4,
+        "days_seen": 7,
+        "days_total": 7
+       },
+       {
+        "from": "07:16",
+        "to": "10:00",
+        "from_sec": 26160,
+        "to_sec": 36000,
+        "cycle_sec": 160,
+        "phase_sec": 21.4,
+        "green_sec": 32.3,
+        "days_seen": 6,
+        "days_total": 7
+       },
+       {
+        "from": "10:13",
+        "to": "12:56",
+        "from_sec": 36780,
+        "to_sec": 46560,
+        "cycle_sec": 150,
+        "phase_sec": 121.2,
+        "green_sec": 32.3,
+        "days_seen": 5,
+        "days_total": 7
+       },
+       {
+        "from": "13:19",
+        "to": "14:48",
+        "from_sec": 47940,
+        "to_sec": 53280,
+        "cycle_sec": 160,
+        "phase_sec": 111.3,
+        "green_sec": 32.0,
+        "days_seen": 5,
+        "days_total": 7
+       },
+       {
+        "from": "15:42",
+        "to": "16:56",
+        "from_sec": 56520,
+        "to_sec": 60960,
+        "cycle_sec": 160,
+        "phase_sec": 111.2,
+        "green_sec": 32.7,
+        "days_seen": 4,
+        "days_total": 7
+       },
+       {
+        "from": "17:36",
+        "to": "19:14",
+        "from_sec": 63360,
+        "to_sec": 69240,
+        "cycle_sec": 160,
+        "phase_sec": 56.2,
+        "green_sec": 32.4,
+        "days_seen": 5,
+        "days_total": 7
+       },
+       {
+        "from": "19:18",
+        "to": "20:58",
+        "from_sec": 69480,
+        "to_sec": 75480,
+        "cycle_sec": 160,
+        "phase_sec": 56.4,
+        "green_sec": 32.6,
+        "days_seen": 4,
+        "days_total": 7
+       },
+       {
+        "from": "21:18",
+        "to": "21:33",
+        "from_sec": 76680,
+        "to_sec": 77580,
+        "cycle_sec": 160,
+        "phase_sec": 56.5,
+        "green_sec": 32.0,
+        "days_seen": 1,
+        "days_total": 7
+       }
+      ],
+      "saturday": [
+       {
+        "from": "00:13",
+        "to": "01:03",
+        "from_sec": 780,
+        "to_sec": 3780,
+        "cycle_sec": 150,
+        "phase_sec": 122.2,
+        "green_sec": 32.4,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "01:15",
+        "to": "02:33",
+        "from_sec": 4500,
+        "to_sec": 9180,
+        "cycle_sec": 150,
+        "phase_sec": 146.3,
+        "green_sec": 32.5,
+        "days_seen": 3,
+        "days_total": 3
+       },
+       {
+        "from": "02:34",
+        "to": "03:16",
+        "from_sec": 9240,
+        "to_sec": 11760,
+        "cycle_sec": 150,
+        "phase_sec": 146.0,
+        "green_sec": 32.8,
+        "days_seen": 3,
+        "days_total": 3
+       },
+       {
+        "from": "03:17",
+        "to": "05:32",
+        "from_sec": 11820,
+        "to_sec": 19920,
+        "cycle_sec": 150,
+        "phase_sec": 146.0,
+        "green_sec": 32.6,
+        "days_seen": 3,
+        "days_total": 3
+       },
+       {
+        "from": "05:42",
+        "to": "08:27",
+        "from_sec": 20520,
+        "to_sec": 30420,
+        "cycle_sec": 150,
+        "phase_sec": 121.8,
+        "green_sec": 32.1,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "08:43",
+        "to": "13:00",
+        "from_sec": 31380,
+        "to_sec": 46800,
+        "cycle_sec": 160,
+        "phase_sec": 21.4,
+        "green_sec": 32.4,
+        "days_seen": 3,
+        "days_total": 3
+       },
+       {
+        "from": "13:28",
+        "to": "14:51",
+        "from_sec": 48480,
+        "to_sec": 53460,
+        "cycle_sec": 160,
+        "phase_sec": 111.5,
+        "green_sec": 32.8,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "18:19",
+        "to": "18:59",
+        "from_sec": 65940,
+        "to_sec": 68340,
+        "cycle_sec": 160,
+        "phase_sec": 56.0,
+        "green_sec": 32.4,
+        "days_seen": 1,
+        "days_total": 3
+       },
+       {
+        "from": "19:23",
+        "to": "19:52",
+        "from_sec": 69780,
+        "to_sec": 71520,
+        "cycle_sec": 150,
+        "phase_sec": 61.0,
+        "green_sec": 31.9,
+        "days_seen": 1,
+        "days_total": 3
+       },
+       {
+        "from": "21:06",
+        "to": "21:43",
+        "from_sec": 75960,
+        "to_sec": 78180,
+        "cycle_sec": 150,
+        "phase_sec": 61.6,
+        "green_sec": 31.7,
+        "days_seen": 1,
+        "days_total": 3
+       }
+      ],
+      "sunday": [
+       {
+        "from": "00:19",
+        "to": "00:56",
+        "from_sec": 1140,
+        "to_sec": 3360,
+        "cycle_sec": 150,
+        "phase_sec": 122.2,
+        "green_sec": 31.9,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "01:11",
+        "to": "01:46",
+        "from_sec": 4260,
+        "to_sec": 6360,
+        "cycle_sec": 150,
+        "phase_sec": 146.5,
+        "green_sec": 32.3,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "05:07",
+        "to": "05:48",
+        "from_sec": 18420,
+        "to_sec": 20880,
+        "cycle_sec": 150,
+        "phase_sec": 146.4,
+        "green_sec": 32.4,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "06:09",
+        "to": "09:02",
+        "from_sec": 22140,
+        "to_sec": 32520,
+        "cycle_sec": 150,
+        "phase_sec": 139.2,
+        "green_sec": 32.7,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "09:16",
+        "to": "11:57",
+        "from_sec": 33360,
+        "to_sec": 43020,
+        "cycle_sec": 150,
+        "phase_sec": 121.5,
+        "green_sec": 32.3,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "12:08",
+        "to": "12:34",
+        "from_sec": 43680,
+        "to_sec": 45240,
+        "cycle_sec": 160,
+        "phase_sec": 111.3,
+        "green_sec": 32.1,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "12:34",
+        "to": "12:51",
+        "from_sec": 45240,
+        "to_sec": 46260,
+        "cycle_sec": 160,
+        "phase_sec": 110.7,
+        "green_sec": 32.8,
+        "days_seen": 1,
+        "days_total": 3
+       },
+       {
+        "from": "12:51",
+        "to": "15:46",
+        "from_sec": 46260,
+        "to_sec": 56760,
+        "cycle_sec": 160,
+        "phase_sec": 111.3,
+        "green_sec": 32.5,
+        "days_seen": 3,
+        "days_total": 3
+       },
+       {
+        "from": "15:49",
+        "to": "18:57",
+        "from_sec": 56940,
+        "to_sec": 68220,
+        "cycle_sec": 160,
+        "phase_sec": 111.4,
+        "green_sec": 32.4,
+        "days_seen": 3,
+        "days_total": 3
+       },
+       {
+        "from": "19:14",
+        "to": "21:49",
+        "from_sec": 69240,
+        "to_sec": 78540,
+        "cycle_sec": 160,
+        "phase_sec": 35.5,
+        "green_sec": 32.3,
+        "days_seen": 3,
+        "days_total": 3
+       },
+       {
+        "from": "22:24",
+        "to": "22:56",
+        "from_sec": 80640,
+        "to_sec": 82560,
+        "cycle_sec": 150,
+        "phase_sec": 122.2,
+        "green_sec": 32.9,
+        "days_seen": 2,
+        "days_total": 3
+       }
+      ]
      }
     }
    }
@@ -269,26 +1749,852 @@
    "map": "①?",
    "lat": 37.5508022,
    "lon": 126.8363575,
-   "note": "① 위치 후보. 경로에서 거의 안 씀.",
+   "note": "① 위치 후보. 경로에서 거의 안 씀. / 7~10시 고정 주기 아님 → 감응식 취급.",
    "directions": {
     "WT": {
-     "05": {
-      "cycle_sec": 150,
-      "green_sec": 47.0,
-      "phase_sec": 104.3,
-      "samples": 1
-     },
-     "06": {
-      "cycle_sec": 150,
-      "green_sec": 47.0,
-      "phase_sec": 104.3,
-      "samples": 3
-     },
-     "10": {
-      "cycle_sec": 150,
-      "green_sec": 47.0,
-      "phase_sec": 97.4,
-      "samples": 5
+     "actuated": true,
+     "schedules": {
+      "weekday": [
+       {
+        "from": "00:00",
+        "to": "01:02",
+        "from_sec": 0,
+        "to_sec": 3720,
+        "cycle_sec": 150,
+        "phase_sec": 38.3,
+        "green_sec": 47.0,
+        "days_seen": 5,
+        "days_total": 7
+       },
+       {
+        "from": "01:16",
+        "to": "02:45",
+        "from_sec": 4560,
+        "to_sec": 9900,
+        "cycle_sec": 150,
+        "phase_sec": 104.3,
+        "green_sec": 47.0,
+        "days_seen": 7,
+        "days_total": 7
+       },
+       {
+        "from": "05:12",
+        "to": "07:06",
+        "from_sec": 18720,
+        "to_sec": 25560,
+        "cycle_sec": 150,
+        "phase_sec": 104.3,
+        "green_sec": 47.0,
+        "days_seen": 5,
+        "days_total": 7
+       },
+       {
+        "from": "07:11",
+        "to": "07:52",
+        "from_sec": 25860,
+        "to_sec": 28320,
+        "cycle_sec": 160,
+        "phase_sec": 153.4,
+        "green_sec": 47.0,
+        "days_seen": 6,
+        "days_total": 7
+       },
+       {
+        "from": "10:13",
+        "to": "13:03",
+        "from_sec": 36780,
+        "to_sec": 46980,
+        "cycle_sec": 150,
+        "phase_sec": 98.1,
+        "green_sec": 47.0,
+        "days_seen": 6,
+        "days_total": 7
+       },
+       {
+        "from": "13:13",
+        "to": "14:27",
+        "from_sec": 47580,
+        "to_sec": 52020,
+        "cycle_sec": 160,
+        "phase_sec": 88.3,
+        "green_sec": 47.1,
+        "days_seen": 5,
+        "days_total": 7
+       },
+       {
+        "from": "16:39",
+        "to": "16:58",
+        "from_sec": 59940,
+        "to_sec": 61080,
+        "cycle_sec": 160,
+        "phase_sec": 88.5,
+        "green_sec": 47.0,
+        "days_seen": 3,
+        "days_total": 7
+       },
+       {
+        "from": "17:21",
+        "to": "21:19",
+        "from_sec": 62460,
+        "to_sec": 76740,
+        "cycle_sec": 160,
+        "phase_sec": 23.5,
+        "green_sec": 47.1,
+        "days_seen": 6,
+        "days_total": 7
+       }
+      ],
+      "saturday": [
+       {
+        "from": "00:12",
+        "to": "01:03",
+        "from_sec": 720,
+        "to_sec": 3780,
+        "cycle_sec": 150,
+        "phase_sec": 114.1,
+        "green_sec": 47.0,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "01:06",
+        "to": "02:06",
+        "from_sec": 3960,
+        "to_sec": 7560,
+        "cycle_sec": 150,
+        "phase_sec": 104.2,
+        "green_sec": 47.0,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "02:37",
+        "to": "05:33",
+        "from_sec": 9420,
+        "to_sec": 19980,
+        "cycle_sec": 150,
+        "phase_sec": 104.5,
+        "green_sec": 47.0,
+        "days_seen": 3,
+        "days_total": 3
+       },
+       {
+        "from": "05:38",
+        "to": "08:33",
+        "from_sec": 20280,
+        "to_sec": 30780,
+        "cycle_sec": 150,
+        "phase_sec": 98.4,
+        "green_sec": 47.0,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "08:42",
+        "to": "12:41",
+        "from_sec": 31320,
+        "to_sec": 45660,
+        "cycle_sec": 160,
+        "phase_sec": 8.2,
+        "green_sec": 47.4,
+        "days_seen": 3,
+        "days_total": 3
+       },
+       {
+        "from": "12:42",
+        "to": "13:01",
+        "from_sec": 45720,
+        "to_sec": 46860,
+        "cycle_sec": 160,
+        "phase_sec": 8.2,
+        "green_sec": 47.0,
+        "days_seen": 3,
+        "days_total": 3
+       },
+       {
+        "from": "13:19",
+        "to": "14:16",
+        "from_sec": 47940,
+        "to_sec": 51360,
+        "cycle_sec": 160,
+        "phase_sec": 88.5,
+        "green_sec": 46.9,
+        "days_seen": 3,
+        "days_total": 3
+       },
+       {
+        "from": "20:44",
+        "to": "21:16",
+        "from_sec": 74640,
+        "to_sec": 76560,
+        "cycle_sec": 150,
+        "phase_sec": 38.4,
+        "green_sec": 47.0,
+        "days_seen": 1,
+        "days_total": 3
+       }
+      ],
+      "sunday": [
+       {
+        "from": "00:11",
+        "to": "00:53",
+        "from_sec": 660,
+        "to_sec": 3180,
+        "cycle_sec": 150,
+        "phase_sec": 114.0,
+        "green_sec": 47.0,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "01:16",
+        "to": "01:35",
+        "from_sec": 4560,
+        "to_sec": 5700,
+        "cycle_sec": 150,
+        "phase_sec": 104.1,
+        "green_sec": 47.0,
+        "days_seen": 1,
+        "days_total": 3
+       },
+       {
+        "from": "06:13",
+        "to": "07:56",
+        "from_sec": 22380,
+        "to_sec": 28560,
+        "cycle_sec": 150,
+        "phase_sec": 147.7,
+        "green_sec": 47.0,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "09:51",
+        "to": "11:59",
+        "from_sec": 35460,
+        "to_sec": 43140,
+        "cycle_sec": 150,
+        "phase_sec": 98.6,
+        "green_sec": 47.0,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "12:04",
+        "to": "15:04",
+        "from_sec": 43440,
+        "to_sec": 54240,
+        "cycle_sec": 160,
+        "phase_sec": 88.1,
+        "green_sec": 47.1,
+        "days_seen": 3,
+        "days_total": 3
+       },
+       {
+        "from": "17:13",
+        "to": "17:33",
+        "from_sec": 61980,
+        "to_sec": 63180,
+        "cycle_sec": 160,
+        "phase_sec": 88.5,
+        "green_sec": 47.1,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "17:34",
+        "to": "19:04",
+        "from_sec": 63240,
+        "to_sec": 68640,
+        "cycle_sec": 160,
+        "phase_sec": 88.5,
+        "green_sec": 47.0,
+        "days_seen": 3,
+        "days_total": 3
+       },
+       {
+        "from": "19:20",
+        "to": "20:55",
+        "from_sec": 69600,
+        "to_sec": 75300,
+        "cycle_sec": 160,
+        "phase_sec": 28.6,
+        "green_sec": 47.0,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "21:31",
+        "to": "21:51",
+        "from_sec": 77460,
+        "to_sec": 78660,
+        "cycle_sec": 160,
+        "phase_sec": 28.9,
+        "green_sec": 46.5,
+        "days_seen": 2,
+        "days_total": 3
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "id": 3162,
+   "name": "3162 (참고용, 경로 밖)",
+   "map": "",
+   "lat": null,
+   "lon": null,
+   "note": "경로에서 안 씀",
+   "directions": {
+    "ET": {
+     "actuated": false,
+     "schedules": {
+      "weekday": [
+       {
+        "from": "00:01",
+        "to": "01:01",
+        "from_sec": 60,
+        "to_sec": 3660,
+        "cycle_sec": 150,
+        "phase_sec": 140.4,
+        "green_sec": 28.9,
+        "days_seen": 5,
+        "days_total": 7
+       },
+       {
+        "from": "01:16",
+        "to": "02:34",
+        "from_sec": 4560,
+        "to_sec": 9240,
+        "cycle_sec": 150,
+        "phase_sec": 113.3,
+        "green_sec": 29.1,
+        "days_seen": 6,
+        "days_total": 7
+       },
+       {
+        "from": "03:43",
+        "to": "07:03",
+        "from_sec": 13380,
+        "to_sec": 25380,
+        "cycle_sec": 150,
+        "phase_sec": 113.6,
+        "green_sec": 29.0,
+        "days_seen": 6,
+        "days_total": 7
+       },
+       {
+        "from": "07:16",
+        "to": "10:06",
+        "from_sec": 26160,
+        "to_sec": 36360,
+        "cycle_sec": 160,
+        "phase_sec": 112.2,
+        "green_sec": 29.1,
+        "days_seen": 7,
+        "days_total": 7
+       },
+       {
+        "from": "10:15",
+        "to": "13:01",
+        "from_sec": 36900,
+        "to_sec": 46860,
+        "cycle_sec": 150,
+        "phase_sec": 85.5,
+        "green_sec": 29.0,
+        "days_seen": 6,
+        "days_total": 7
+       },
+       {
+        "from": "13:26",
+        "to": "14:03",
+        "from_sec": 48360,
+        "to_sec": 50580,
+        "cycle_sec": 160,
+        "phase_sec": 79.2,
+        "green_sec": 29.0,
+        "days_seen": 4,
+        "days_total": 7
+       },
+       {
+        "from": "16:38",
+        "to": "17:04",
+        "from_sec": 59880,
+        "to_sec": 61440,
+        "cycle_sec": 160,
+        "phase_sec": 79.6,
+        "green_sec": 28.5,
+        "days_seen": 5,
+        "days_total": 7
+       },
+       {
+        "from": "17:17",
+        "to": "21:34",
+        "from_sec": 62220,
+        "to_sec": 77640,
+        "cycle_sec": 160,
+        "phase_sec": 136.5,
+        "green_sec": 29.0,
+        "days_seen": 6,
+        "days_total": 7
+       }
+      ],
+      "saturday": [
+       {
+        "from": "00:13",
+        "to": "01:05",
+        "from_sec": 780,
+        "to_sec": 3900,
+        "cycle_sec": 150,
+        "phase_sec": 76.5,
+        "green_sec": 28.9,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "01:13",
+        "to": "03:18",
+        "from_sec": 4380,
+        "to_sec": 11880,
+        "cycle_sec": 150,
+        "phase_sec": 113.5,
+        "green_sec": 28.9,
+        "days_seen": 3,
+        "days_total": 3
+       },
+       {
+        "from": "03:51",
+        "to": "05:17",
+        "from_sec": 13860,
+        "to_sec": 19020,
+        "cycle_sec": 150,
+        "phase_sec": 113.5,
+        "green_sec": 28.9,
+        "days_seen": 3,
+        "days_total": 3
+       },
+       {
+        "from": "05:45",
+        "to": "08:35",
+        "from_sec": 20700,
+        "to_sec": 30900,
+        "cycle_sec": 150,
+        "phase_sec": 85.6,
+        "green_sec": 29.0,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "08:44",
+        "to": "13:03",
+        "from_sec": 31440,
+        "to_sec": 46980,
+        "cycle_sec": 160,
+        "phase_sec": 112.3,
+        "green_sec": 29.0,
+        "days_seen": 3,
+        "days_total": 3
+       },
+       {
+        "from": "13:16",
+        "to": "14:53",
+        "from_sec": 47760,
+        "to_sec": 53580,
+        "cycle_sec": 160,
+        "phase_sec": 79.4,
+        "green_sec": 28.9,
+        "days_seen": 3,
+        "days_total": 3
+       },
+       {
+        "from": "20:25",
+        "to": "21:01",
+        "from_sec": 73500,
+        "to_sec": 75660,
+        "cycle_sec": 150,
+        "phase_sec": 140.3,
+        "green_sec": 29.0,
+        "days_seen": 1,
+        "days_total": 3
+       }
+      ],
+      "sunday": [
+       {
+        "from": "00:08",
+        "to": "01:00",
+        "from_sec": 480,
+        "to_sec": 3600,
+        "cycle_sec": 150,
+        "phase_sec": 76.7,
+        "green_sec": 29.0,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "01:11",
+        "to": "01:33",
+        "from_sec": 4260,
+        "to_sec": 5580,
+        "cycle_sec": 150,
+        "phase_sec": 113.5,
+        "green_sec": 29.0,
+        "days_seen": 1,
+        "days_total": 3
+       },
+       {
+        "from": "06:17",
+        "to": "09:06",
+        "from_sec": 22620,
+        "to_sec": 32760,
+        "cycle_sec": 150,
+        "phase_sec": 102.2,
+        "green_sec": 29.0,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "09:13",
+        "to": "12:05",
+        "from_sec": 33180,
+        "to_sec": 43500,
+        "cycle_sec": 150,
+        "phase_sec": 85.4,
+        "green_sec": 29.1,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "12:14",
+        "to": "14:47",
+        "from_sec": 44040,
+        "to_sec": 53220,
+        "cycle_sec": 160,
+        "phase_sec": 79.1,
+        "green_sec": 29.0,
+        "days_seen": 3,
+        "days_total": 3
+       },
+       {
+        "from": "16:44",
+        "to": "19:03",
+        "from_sec": 60240,
+        "to_sec": 68580,
+        "cycle_sec": 160,
+        "phase_sec": 79.6,
+        "green_sec": 29.0,
+        "days_seen": 3,
+        "days_total": 3
+       },
+       {
+        "from": "19:18",
+        "to": "22:04",
+        "from_sec": 69480,
+        "to_sec": 79440,
+        "cycle_sec": 160,
+        "phase_sec": 149.1,
+        "green_sec": 29.0,
+        "days_seen": 3,
+        "days_total": 3
+       },
+       {
+        "from": "22:34",
+        "to": "22:53",
+        "from_sec": 81240,
+        "to_sec": 82380,
+        "cycle_sec": 150,
+        "phase_sec": 76.6,
+        "green_sec": 29.0,
+        "days_seen": 2,
+        "days_total": 3
+       }
+      ]
+     }
+    },
+    "WT": {
+     "actuated": false,
+     "schedules": {
+      "weekday": [
+       {
+        "from": "00:02",
+        "to": "01:02",
+        "from_sec": 120,
+        "to_sec": 3720,
+        "cycle_sec": 150,
+        "phase_sec": 22.3,
+        "green_sec": 29.0,
+        "days_seen": 5,
+        "days_total": 7
+       },
+       {
+        "from": "01:16",
+        "to": "02:48",
+        "from_sec": 4560,
+        "to_sec": 10080,
+        "cycle_sec": 150,
+        "phase_sec": 145.3,
+        "green_sec": 28.9,
+        "days_seen": 6,
+        "days_total": 7
+       },
+       {
+        "from": "03:59",
+        "to": "07:04",
+        "from_sec": 14340,
+        "to_sec": 25440,
+        "cycle_sec": 150,
+        "phase_sec": 145.6,
+        "green_sec": 28.9,
+        "days_seen": 6,
+        "days_total": 7
+       },
+       {
+        "from": "07:16",
+        "to": "10:06",
+        "from_sec": 26160,
+        "to_sec": 36360,
+        "cycle_sec": 160,
+        "phase_sec": 144.2,
+        "green_sec": 29.0,
+        "days_seen": 7,
+        "days_total": 7
+       },
+       {
+        "from": "10:16",
+        "to": "13:03",
+        "from_sec": 36960,
+        "to_sec": 46980,
+        "cycle_sec": 150,
+        "phase_sec": 117.5,
+        "green_sec": 29.0,
+        "days_seen": 6,
+        "days_total": 7
+       },
+       {
+        "from": "13:21",
+        "to": "14:19",
+        "from_sec": 48060,
+        "to_sec": 51540,
+        "cycle_sec": 160,
+        "phase_sec": 111.2,
+        "green_sec": 29.0,
+        "days_seen": 4,
+        "days_total": 7
+       },
+       {
+        "from": "16:20",
+        "to": "17:04",
+        "from_sec": 58800,
+        "to_sec": 61440,
+        "cycle_sec": 160,
+        "phase_sec": 111.3,
+        "green_sec": 29.1,
+        "days_seen": 5,
+        "days_total": 7
+       },
+       {
+        "from": "17:17",
+        "to": "21:35",
+        "from_sec": 62220,
+        "to_sec": 77700,
+        "cycle_sec": 160,
+        "phase_sec": 8.5,
+        "green_sec": 29.0,
+        "days_seen": 6,
+        "days_total": 7
+       }
+      ],
+      "saturday": [
+       {
+        "from": "00:13",
+        "to": "01:06",
+        "from_sec": 780,
+        "to_sec": 3960,
+        "cycle_sec": 150,
+        "phase_sec": 108.5,
+        "green_sec": 29.0,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "01:11",
+        "to": "05:30",
+        "from_sec": 4260,
+        "to_sec": 19800,
+        "cycle_sec": 150,
+        "phase_sec": 145.4,
+        "green_sec": 28.9,
+        "days_seen": 3,
+        "days_total": 3
+       },
+       {
+        "from": "05:46",
+        "to": "08:36",
+        "from_sec": 20760,
+        "to_sec": 30960,
+        "cycle_sec": 150,
+        "phase_sec": 117.6,
+        "green_sec": 29.0,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "08:44",
+        "to": "13:05",
+        "from_sec": 31440,
+        "to_sec": 47100,
+        "cycle_sec": 160,
+        "phase_sec": 144.3,
+        "green_sec": 28.9,
+        "days_seen": 3,
+        "days_total": 3
+       },
+       {
+        "from": "13:16",
+        "to": "14:54",
+        "from_sec": 47760,
+        "to_sec": 53640,
+        "cycle_sec": 160,
+        "phase_sec": 111.3,
+        "green_sec": 29.0,
+        "days_seen": 3,
+        "days_total": 3
+       },
+       {
+        "from": "16:53",
+        "to": "17:13",
+        "from_sec": 60780,
+        "to_sec": 61980,
+        "cycle_sec": 160,
+        "phase_sec": 7.9,
+        "green_sec": 29.0,
+        "days_seen": 1,
+        "days_total": 3
+       },
+       {
+        "from": "20:41",
+        "to": "20:55",
+        "from_sec": 74460,
+        "to_sec": 75300,
+        "cycle_sec": 150,
+        "phase_sec": 22.3,
+        "green_sec": 29.0,
+        "days_seen": 1,
+        "days_total": 3
+       }
+      ],
+      "sunday": [
+       {
+        "from": "00:08",
+        "to": "01:00",
+        "from_sec": 480,
+        "to_sec": 3600,
+        "cycle_sec": 150,
+        "phase_sec": 108.7,
+        "green_sec": 28.9,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "01:11",
+        "to": "01:46",
+        "from_sec": 4260,
+        "to_sec": 6360,
+        "cycle_sec": 150,
+        "phase_sec": 145.5,
+        "green_sec": 29.0,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "06:17",
+        "to": "09:04",
+        "from_sec": 22620,
+        "to_sec": 32640,
+        "cycle_sec": 150,
+        "phase_sec": 134.2,
+        "green_sec": 28.9,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "09:13",
+        "to": "12:06",
+        "from_sec": 33180,
+        "to_sec": 43560,
+        "cycle_sec": 150,
+        "phase_sec": 117.4,
+        "green_sec": 29.1,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "12:14",
+        "to": "14:16",
+        "from_sec": 44040,
+        "to_sec": 51360,
+        "cycle_sec": 160,
+        "phase_sec": 111.1,
+        "green_sec": 29.0,
+        "days_seen": 3,
+        "days_total": 3
+       },
+       {
+        "from": "16:44",
+        "to": "19:03",
+        "from_sec": 60240,
+        "to_sec": 68580,
+        "cycle_sec": 160,
+        "phase_sec": 111.6,
+        "green_sec": 29.0,
+        "days_seen": 3,
+        "days_total": 3
+       },
+       {
+        "from": "19:18",
+        "to": "20:38",
+        "from_sec": 69480,
+        "to_sec": 74280,
+        "cycle_sec": 160,
+        "phase_sec": 21.1,
+        "green_sec": 29.0,
+        "days_seen": 3,
+        "days_total": 3
+       },
+       {
+        "from": "20:40",
+        "to": "21:06",
+        "from_sec": 74400,
+        "to_sec": 75960,
+        "cycle_sec": 160,
+        "phase_sec": 20.9,
+        "green_sec": 29.0,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "21:25",
+        "to": "22:04",
+        "from_sec": 77100,
+        "to_sec": 79440,
+        "cycle_sec": 160,
+        "phase_sec": 21.8,
+        "green_sec": 29.1,
+        "days_seen": 2,
+        "days_total": 3
+       },
+       {
+        "from": "22:34",
+        "to": "22:55",
+        "from_sec": 81240,
+        "to_sec": 82500,
+        "cycle_sec": 150,
+        "phase_sec": 108.6,
+        "green_sec": 29.0,
+        "days_seen": 2,
+        "days_total": 3
+       }
+      ]
      }
     }
    }

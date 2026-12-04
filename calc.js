@@ -114,6 +114,7 @@
 
     let best = null;
     for (const k of Object.keys(byHour)) {
+      if (!/^\d{2}$/.test(k)) continue; // v3 형식(actuated, schedules)은 시간대 키가 아님
       const h = parseInt(k, 10);
       const diff = Math.abs(h - hour);
       const dist = Math.min(diff, 24 - diff);
@@ -183,17 +184,96 @@
     return DOW[new Date(ms + KST_OFFSET_SEC * 1000).getUTCDay()];
   }
 
-  /** 신호표가 그 요일 기록인지 (signal_table.json 의 "days". 없으면 모든 요일로 봄) */
-  function tableCoversDay(table, dow) {
-    const d = table && table.days;
-    return !Array.isArray(d) || !dow || d.includes(dow);
+  /** 요일 → 신호표 요일 종류: 월~금 "weekday", 토 "saturday", 일 "sunday" (공휴일은 따로 판단하지 않음) */
+  function dayTypeOf(dow) {
+    if (dow === "sat") return "saturday";
+    if (dow === "sun") return "sunday";
+    return "weekday";
   }
 
-  /** 엄격한 신호표 값: 그 요일 + 정확히 그 시간대 기록만 (가까운 시간대로 대신하지 않음) */
-  function strictTableParams(table, crosswalkId, direction, hour, dow) {
-    if (!tableCoversDay(table, dow)) return null;
-    const info = getSignalParams(table, crosswalkId, direction, hour);
-    return info && !info.estimated ? info.params : null;
+  // ── 신호표 v3: crosswalks[].directions[DIR] = { actuated, schedules: { weekday|saturday|sunday: [구간…] } }
+  //    구간 = { from_sec, to_sec, cycle_sec, phase_sec, green_sec } — from_sec ≤ 하루 중 초 < to_sec 일 때 씀
+
+  /** 신호표 v3 의 방향 하나 (없거나 v3 형식이 아니면 null) */
+  function scheduleDirection(table, crosswalkId, direction) {
+    const cw = ((table && table.crosswalks) || []).find((c) => String(c.id) === String(crosswalkId));
+    const d = cw && cw.directions && cw.directions[direction];
+    return d && d.schedules ? d : null;
+  }
+
+  /** 신호표에 감응식(actuated: true)으로 표시된 방향인지 → 신호표 예측을 쓰지 않음 */
+  function isActuatedDir(table, crosswalkId, direction) {
+    const d = scheduleDirection(table, crosswalkId, direction);
+    return !!(d && d.actuated);
+  }
+
+  /** 그 방향 모든 구간의 green_sec 중앙값 (green_sec 가 null 인 구간에 씀) */
+  function medianGreen(d) {
+    const g = [];
+    for (const list of Object.values(d.schedules || {})) {
+      for (const seg of list || []) if (Number.isFinite(seg.green_sec)) g.push(seg.green_sec);
+    }
+    return g.length ? median(g) : null;
+  }
+
+  /**
+   * 시각 t(하루 중 초, 하루를 넘어도 됨)가 든 구간.
+   * @returns {{params, fromSod, untilSod, from, to, greenFilled}} — fromSod/untilSod 는 t 와 같은 기준의 초.
+   *   어느 구간에도 안 들면 null
+   */
+  function scheduleSegment(table, crosswalkId, direction, dayType, t) {
+    const d = scheduleDirection(table, crosswalkId, direction);
+    const list = d && d.schedules[dayType];
+    if (!Array.isArray(list)) return null;
+    const tm = mod(t, 86400);
+    const base = t - tm;
+    const seg = list.find((x) => x.from_sec <= tm && tm < x.to_sec);
+    if (!seg || !Number.isFinite(seg.cycle_sec) || !Number.isFinite(seg.phase_sec)) return null;
+    let green = seg.green_sec;
+    const greenFilled = !Number.isFinite(green);
+    if (greenFilled) green = medianGreen(d);
+    if (!Number.isFinite(green)) return null;
+    return {
+      params: { cycle_sec: seg.cycle_sec, green_sec: green, phase_sec: seg.phase_sec },
+      fromSod: base + seg.from_sec, untilSod: base + seg.to_sec,
+      from: seg.from, to: seg.to, greenFilled,
+    };
+  }
+
+  /** t 이후(초과) 같은 날 처음 시작하는 구간의 시작 시각 (없으면 null) */
+  function nextSegmentStart(table, crosswalkId, direction, dayType, t) {
+    const d = scheduleDirection(table, crosswalkId, direction);
+    const list = (d && d.schedules[dayType]) || [];
+    const tm = mod(t, 86400);
+    let best = null;
+    for (const x of list) if (x.from_sec > tm && (best === null || x.from_sec < best)) best = x.from_sec;
+    return best === null ? null : t - tm + best;
+  }
+
+  /**
+   * 주기·초록 길이 "힌트"(실시간 기준점 만들 때 놓친 주기 수 맞추기용).
+   * 그 시각 구간 → 없으면 같은 요일 종류에서 시간이 가장 가까운 구간 → 다른 요일 종류.
+   * 감응식 방향이어도 돌려줌(예측이 아니라 힌트라서). 하나도 없으면 null
+   */
+  function scheduleHint(table, crosswalkId, direction, dayType, t) {
+    const seg = scheduleSegment(table, crosswalkId, direction, dayType, t);
+    if (seg) return seg.params;
+    const d = scheduleDirection(table, crosswalkId, direction);
+    if (!d) return null;
+    const tm = mod(t, 86400);
+    const types = [dayType].concat(["weekday", "saturday", "sunday"].filter((x) => x !== dayType));
+    for (const ty of types) {
+      let best = null;
+      for (const x of d.schedules[ty] || []) {
+        const dist = Math.min(Math.abs(tm - x.from_sec), Math.abs(tm - (x.to_sec - 1)));
+        if (!best || dist < best.dist) best = { x, dist };
+      }
+      if (best) {
+        const g = Number.isFinite(best.x.green_sec) ? best.x.green_sec : medianGreen(d);
+        return { cycle_sec: best.x.cycle_sec, green_sec: g, phase_sec: best.x.phase_sec };
+      }
+    }
+    return null;
   }
 
   /** 신호 정보가 없을 때 아무 때나 도착하면 평균 몇 초 기다리는지: (빨간불 길이)² ÷ (2 × 주기) */
@@ -208,10 +288,10 @@
    *
    * 우선순위 (opts.strict = true, 앱에서 씀)
    *  1. opts.chain  : 실시간 기준점으로 이어서 계산 (source "live" = 20초 이내 관측, "chain" = 이어서 계산)
-   *  2. 감응식(opts.actuated 또는 기록에 감응식 표시) → 정보 없음
+   *  2. 감응식(opts.actuated, 신호표의 actuated: true, 기록에 감응식 표시) → 정보 없음
    *  3. opts.history(hour): 이 휴대폰이 그 요일·시간대에 관측한 기록 (source "history")
-   *  4. 신호표: 그 요일 + 정확히 그 시간대 기록 (source "table")
-   *  5. 그 밖 → source "none": 남은 초를 보여 주지 않고, 경로 계산은 평균 대기 시간으로만 어림
+   *  4. 신호표 v3: 요일 종류(opts.dayType 또는 opts.dow) 의 구간 중 from_sec ≤ t < to_sec 인 것 (source "table")
+   *  5. 그 밖(어느 구간에도 안 듦) → source "none": 남은 초를 보여 주지 않고, 경로 계산은 평균 대기 시간으로만 어림
    *
    * opts.strict 가 없으면(1번째 버전 방식) 가까운 시간대 신호표 값을 "추정"으로 씁니다.
    * live = { sod, state, remaining } 를 주면 관측 시각부터 horizonSec 동안 그 위상으로 맞춥니다.
@@ -231,7 +311,11 @@
       }
     }
     const chain = o.chain && o.chain.params ? o.chain : null;
-    const anyInfo = getSignalParams(table, crosswalkId, direction, 0);
+    const dayType = o.dayType || dayTypeOf(o.dow);
+    const tableActuated = isActuatedDir(table, crosswalkId, direction);
+    const anyInfo = getSignalParams(table, crosswalkId, direction, 0) ||
+      (scheduleDirection(table, crosswalkId, direction)
+        ? { params: scheduleHint(table, crosswalkId, direction, dayType, 0), estimated: true } : null);
     // 엄격 모드가 아니면, 신호표에 전혀 없을 때 모델을 만들 수 없음 (1번째 버전과 같음)
     if (!strict && !liveParams && !chain && !anyInfo) return null;
     const fallback = (anyInfo && anyInfo.params) || DEFAULT_PARAMS;
@@ -251,13 +335,16 @@
 
       if (strict) {
         const h = hourOf(t);
-        const none = { params: fallback, estimated: true, source: "none", until };
-        if (o.actuated) return none;
+        const seg = scheduleSegment(table, crosswalkId, direction, dayType, t);
+        // 구간이 바뀌는 시각(지금 구간 끝 또는 다음 구간 시작)에도 다시 계산
+        const segEdge = seg ? seg.untilSod : nextSegmentStart(table, crosswalkId, direction, dayType, t);
+        if (segEdge !== null && segEdge > t) until = Math.min(until, segEdge);
+        const none = { params: (seg && seg.params) || fallback, estimated: true, source: "none", until };
+        if (o.actuated || tableActuated) return none;
         const hp = o.history ? o.history(h) : null;
         if (hp && hp.actuated) return none;
         if (hp) return { params: hp, estimated: false, source: "history", hourUsed: h, until };
-        const tp = strictTableParams(table, crosswalkId, direction, h, o.dow);
-        if (tp) return { params: tp, estimated: false, source: "table", hourUsed: h, until };
+        if (seg) return { params: seg.params, estimated: false, source: "table", segment: `${seg.from}–${seg.to}`, until };
         return none;
       }
       const info = getSignalParams(table, crosswalkId, direction, hourOf(t));
@@ -361,9 +448,13 @@
     return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
   }
 
-  /** 관측 → 사건 { kind: "start"|"end", at: ms } */
-  function obsEvent(obs) {
-    return { kind: obs.state === "green" ? "end" : "start", at: obs.t + obs.remaining * 1000 };
+  /**
+   * 관측 → 사건 { kind: "start"|"end", at: ms }
+   * biasSec: 실시간 남은 시간은 실제보다 약 0.7초 일찍 0이 되므로 사건 시각에 이만큼 더함 (config SIGNAL_BIAS_SEC)
+   */
+  function obsEvent(obs, biasSec) {
+    return { kind: obs.state === "green" ? "end" : "start",
+      at: obs.t + (obs.remaining + (biasSec || 0)) * 1000 };
   }
 
   /** 사건 시각 목록에 추가 (2초 안의 같은 사건은 하나로, 60분 지난 것은 버림) */
@@ -430,13 +521,14 @@
   /**
    * 교차로·방향 하나의 관측 기록(track)에 새 관측을 반영합니다.
    * base: 신호표·기록의 주기/초록 길이 힌트 { cycle_sec, green_sec } (없어도 됨)
+   * opts.biasSec: 초록 시작/끝 시각 보정(초, 기본 0)
    * @returns 새 track { starts, ends, anchor, streak, actuated, lastResult: "created"|"kept"|"reset", lastDiffSec, ... }
    */
-  function updateTrack(track, obs, base) {
+  function updateTrack(track, obs, base, opts) {
     const tr = track ? { ...track } : { starts: [], ends: [], anchor: null, streak: 0, resets: [] };
     const now = obs.t;
     if (tr.lastObsAt && now <= tr.lastObsAt) return tr; // 같은(또는 더 오래된) 관측은 새 정보가 아님
-    const ev = obsEvent(obs);
+    const ev = obsEvent(obs, opts && opts.biasSec);
     let result = "created";
     let diff = null;
     if (tr.anchor && ev.kind === "end" && !tr.greenMeasured) {
@@ -481,36 +573,68 @@
     tr.lastResult = result;
     tr.lastDiffSec = diff;
     tr.lastObsAt = now;
+    tr.lastEvent = ev; // 감응식은 이 마지막 관측만 "실시간"으로 씀
     return tr;
   }
 
   /**
-   * 신호표에서 fromSod~toSod 사이에 주기가 바뀌는 정시가 있으면 그 시각 (없으면 null).
-   * 두 시간대 모두 기록이 있고 주기가 다를 때만 끊습니다.
+   * 이어서 계산을 끊는 시각: sod 가 든 신호표 구간의 끝(to_sec).
+   * 구간 밖(신호표에 없는 시간)이면 다음 구간이 시작하는 시각. 둘 다 없으면 null
    */
-  function cycleChangeBetween(table, crosswalkId, direction, fromSod, toSod) {
-    for (let b = (Math.floor(fromSod / 3600) + 1) * 3600; b < toSod; b += 3600) {
-      const a = getSignalParams(table, crosswalkId, direction, hourOf(b - 1));
-      const c = getSignalParams(table, crosswalkId, direction, hourOf(b));
-      if (a && c && !a.estimated && !c.estimated && a.params.cycle_sec !== c.params.cycle_sec) return b;
+  function segmentEndAfter(table, crosswalkId, direction, dayType, sod) {
+    const seg = scheduleSegment(table, crosswalkId, direction, dayType, sod);
+    if (seg) return seg.untilSod;
+    return nextSegmentStart(table, crosswalkId, direction, dayType, sod);
+  }
+
+  /**
+   * 감응식: 마지막 관측 하나만 "실시간"으로 씀 (freshSec 이 지나면 null → 정보 없음, 이어서 계산 안 함)
+   *  초록 관측 → 초록 끝까지, 빨강 관측 → 초록 시작 직후(1초)까지 유효
+   */
+  function liveOnlyChain(track, nowMs, nowSod, c) {
+    const ev = track && track.lastEvent;
+    if (!ev || !track.lastObsAt) return null;
+    const ageSec = Math.max(0, (nowMs - track.lastObsAt) / 1000);
+    if (ageSec > (c.freshSec || 20)) return null;
+    const toSod = (ms) => nowSod + (ms - nowMs) / 1000;
+    const obsSod = toSod(track.lastObsAt);
+    const evSod = toSod(ev.at);
+    const hint = c.hint || DEFAULT_PARAMS;
+    const span = Math.max(0, evSod - obsSod);
+    let green = hint.green_sec;
+    let start;
+    if (ev.kind === "end") {
+      green = Math.max(green, span + 1);
+      start = evSod - green;
+    } else {
+      start = evSod;
     }
-    return null;
+    const cycle = Math.max(hint.cycle_sec, green + span + 2);
+    const until = ev.kind === "end" ? evSod : evSod + 1;
+    if (until <= nowSod) return null;
+    return {
+      params: { cycle_sec: cycle, green_sec: green, phase_sec: mod(start, cycle) },
+      fromSod: obsSod - 1, untilSod: until, ageSec, fresh: true, liveOnly: true,
+    };
   }
 
   /**
    * track 의 기준점 → 신호 모델용 chain (sod 단위).
-   * 유효: 마지막 확인 뒤 60분까지, 그 사이 신호표 주기가 바뀌는 정시에서 끊음. 감응식이면 null.
+   * 유효: 마지막 확인 뒤 60분까지, 그리고 마지막 확인 시각이 든 신호표 구간의 끝(to_sec)에서 끊음.
+   * 감응식(track.actuated 또는 ctx.liveOnly)이면 이어서 계산하지 않고 20초 이내 마지막 관측만 씀.
+   * ctx = { table, id, dir, dayType, freshSec, maxSec, liveOnly, hint }
    * fresh: 마지막 관측이 freshSec(20초) 이내 → "실시간", 아니면 "이어서 계산(○분 전 기준)"
    */
   function chainFromTrack(track, nowMs, nowSod, ctx) {
-    if (!track || !track.anchor || track.actuated) return null;
-    const a = track.anchor;
     const c = ctx || {};
+    if (track && (track.actuated || c.liveOnly)) return liveOnlyChain(track, nowMs, nowSod, c);
+    if (!track || !track.anchor) return null;
+    const a = track.anchor;
     const toSod = (ms) => nowSod + (ms - nowMs) / 1000;
     const confirmedSod = toSod(a.lastConfirmedAt);
     let until = confirmedSod + (c.maxSec || ANCHOR_MAX_SEC);
     if (c.table) {
-      const cut = cycleChangeBetween(c.table, c.id, c.dir, confirmedSod, until);
+      const cut = segmentEndAfter(c.table, c.id, c.dir, c.dayType || "weekday", confirmedSod);
       if (cut !== null) until = Math.min(until, cut);
     }
     if (until <= nowSod) return null;
@@ -966,9 +1090,10 @@
     kmhToMps, mpsToKmh, haversineMeters, averageSpeed, validateSpeeds,
     getSignalParams, signalStateAt, liveAdjustedParams, makeSignalModel,
     crossingWithModel, findCrossing, liveKey,
-    kstDow, tableCoversDay, strictTableParams, expectedWait,
+    kstDow, dayTypeOf, scheduleDirection, isActuatedDir, scheduleSegment, nextSegmentStart, scheduleHint,
+    expectedWait,
     obsEvent, estimateCycle, estimateGreen, predictAnchor, anchorDiffSec, updateTrack,
-    cycleChangeBetween, chainFromTrack, pollIntervalFor,
+    segmentEndAfter, chainFromTrack, pollIntervalFor,
     historyKey, historyEntryFromTrack, recordHistory, historyParams, buildHistoryExport,
     resolveRoutes, computeRoute, sortResults, computeAllRoutes, remainingRoute,
     orderSentence, compareOrders, orderCompareSentence, signalIdsToPoll,

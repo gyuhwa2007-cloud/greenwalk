@@ -10,7 +10,8 @@
 </head>
 <body>
   <h1>GreenWalk 테스트 (calc.js · lib/tdata.js · config.js)</h1>
-  <p>이 파일을 브라우저로 열면 바로 실행됩니다. 서버도, 실제 T-Data 호출도 필요 없어요.</p>
+  <p>이 파일을 브라우저로 열면 바로 실행됩니다. 실제 T-Data 호출은 하지 않아요.
+    실제 signal_table.json 값 확인은 웹 서버로 열었을 때만 실행돼요(파일로 열면 SKIP).</p>
   <div id="summary"></div>
   <ul id="out"></ul>
 
@@ -29,8 +30,21 @@
       out.appendChild(li);
       cond ? pass++ : fail++;
     }
+    function skip(name) {
+      const li = document.createElement("li");
+      li.textContent = "SKIP " + name;
+      out.appendChild(li);
+    }
+    // 실제 신호표 읽기 (동기 요청: 테스트 전용)
+    let realTable = null;
     try {
-      window.runGreenWalkTests(window.GreenWalkCalc, window.GreenWalkTData, window.GREENWALK_CONFIG, check);
+      const x = new XMLHttpRequest();
+      x.open("GET", "signal_table.json", false);
+      x.send();
+      if (x.status === 200 || (x.status === 0 && x.responseText)) realTable = JSON.parse(x.responseText);
+    } catch (e) { realTable = null; }
+    try {
+      window.runGreenWalkTests(window.GreenWalkCalc, window.GreenWalkTData, window.GREENWALK_CONFIG, check, realTable, skip);
     } catch (e) {
       check("테스트 실행 중 오류", false, e && e.stack ? e.stack : String(e));
     }
