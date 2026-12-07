@@ -114,7 +114,9 @@ def build(sub_s, sub_e, ndays):
 
 old = json.load(open(old_path, encoding='utf-8'))
 meta = {c['id']: {k: v for k, v in c.items() if k != 'directions'} for c in old['crosswalks']}
-meta.setdefault(3162, dict(id=3162, name='3162 (참고용, 경로 밖)', map='', lat=None, lon=None, note='경로에서 안 씀'))
+meta[3162] = dict(id=3162, name='명덕고교입구', map='①', lat=37.5526205, lon=126.836326, note='지도 ① (교차로 이름 일치, 좌표: 행정안전부 교차로 지도정보). 지금은 지도 표시만.')
+if 1091 in meta:
+    meta[1091].update(name='내발산초교앞', map='②', note='지도 ② 어클락 앞으로 추정(①과 ③ 사이 위치). 지금은 지도 표시만.')
 
 table = dict(
     version=3,
@@ -127,7 +129,7 @@ table = dict(
                 '어느 구간에도 들지 않는 시각은 신호 정보 없음(계획 전환 중이거나 기록 없음, 또는 감응식). '
                 'phase_sec 에는 잔여시간 보정 +0.7초가 이미 들어 있다.'),
     validation=('13일 데이터로 같은 요일종류의 다른 날만 써서 실제 초록 시작을 맞혀 본 결과: '
-                '1179·21179·3162는 평일 98%, 토 99%, 일 96%가 1초 이내. 915 SW는 74~79%로 감응식 성격 → actuated.'),
+                '1179·21179·3162는 평일 99%, 토 99%, 일 96%가 1초 이내. 915 SW는 2초 이내 97~100%(1초짜리 가짜 초록 제외). 1091 WT는 7~10시 불규칙 → actuated.'),
     crosswalks=[],
 )
 for iid, dirs in TARGET.items():
@@ -138,11 +140,12 @@ for iid, dirs in TARGET.items():
         for dtp in ('weekday', 'saturday', 'sunday'):
             s = sub[sub.dtype == dtp]
             sched[dtp] = build(s[s.kind == 'start'], s[s.kind == 'end'], len(days_by_type[dtp]))
-        c['directions'][d] = dict(actuated=(iid == 915 or iid == 1091), schedules=sched)
+        c['directions'][d] = dict(actuated=(iid == 1091), schedules=sched)
     if iid == 915:
-        c['note'] = (c.get('note', '') + ' / 13일 검증: 1초 이내 74~79%, 가끔 70초 넘게 어긋남 → 감응식으로 보고 예측에 쓰지 않음(실시간만).').strip(' /')
+        c['note'] = ('SW: 고정 주기. 13일 검증(1초짜리 가짜 초록 101건 제외)에서 진짜 초록 358번 모두 약 32초, 예정 시각 ±2초 '
+                     '(평일 100%, 토 97%, 일 98%). 감응식 아님.')
     if iid == 1091:
-        c['note'] = (c.get('note', '') + ' / 7~10시 고정 주기 아님 → 감응식 취급.').strip(' /')
+        c['note'] = (c.get('note', '') + ' / 7~10시 고정 주기 아님 → 감응식 취급(실시간만).').strip(' /')
     table['crosswalks'].append(c)
 
 json.dump(table, open(out_path, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
