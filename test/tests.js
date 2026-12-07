@@ -6,7 +6,7 @@
 (function (root) {
   "use strict";
 
-  function runGreenWalkTests(C, T, CFG, check, realTable, skip) {
+  function runGreenWalkTests(C, T, CFG, check, realTable, skip, sources) {
     const near = (a, b, eps = 1e-6) => Math.abs(a - b) < eps;
     const J = (x) => JSON.stringify(x);
 
@@ -518,11 +518,26 @@
       check("실제 값: 일요일 14:00:00 1179 ET → 주기 160초, 박자 97.5", su && su.params.cycle_sec === 160 && near(su.params.phase_sec, 97.5), J(su));
       const sm = C.makeSignalModel(R, 1179, "ET", null, { strict: true, dow: "sun" });
       check("실제 값: 일요일 14:00 모델은 신호표 사용", sm.stateAt(14 * 3600).source === "table");
-      check("실제 값: 915 SW, 1091 WT 는 actuated → 실시간 없으면 정보 없음",
-        C.isActuatedDir(R, 915, "SW") && C.isActuatedDir(R, 1091, "WT") &&
-        C.makeSignalModel(R, 915, "SW", null, { strict: true, dow: "mon" }).stateAt(H8).source === "none" &&
+      const m915 = C.makeSignalModel(R, 915, "SW", null, { strict: true, dow: "mon" });
+      check("915 예측 사용: 915 SW 는 감응식 아님 → 평일 08:00 신호표 예측(숫자) 사용",
+        !C.isActuatedDir(R, 915, "SW") && m915.stateAt(H8).source === "table" && m915.stateAt(H8).reliable, J(m915.stateAt(H8)));
+      const r915 = C.computeRoute(C.resolveRoutes(CFG).find((x) => x.id === "C"), R, 1.25, H8,
+        { marginSec: 5, modelFor: (id, dir) => C.makeSignalModel(R, id, dir, null, { strict: true, dow: "mon" }) });
+      check("915 예측 사용: 경로 C 의 ⑤ 교회 앞이 '신호 정보 없음'이 아님 (평일 08:00 출발)",
+        r915.ok && r915.steps.filter((x) => x.type === "crosswalk")[1].source === "table" && !r915.unreliable, J(r915.steps && r915.steps.map((x) => x.source)));
+      check("실제 값: 1091 WT 만 actuated → 실시간 없으면 정보 없음",
+        C.isActuatedDir(R, 1091, "WT") &&
         C.makeSignalModel(R, 1091, "WT", null, { strict: true, dow: "sun" }).stateAt(14 * 3600).source === "none" &&
-        !C.isActuatedDir(R, 1179, "ET"));
+        !C.isActuatedDir(R, 1179, "ET") && !C.isActuatedDir(R, 3162, "ET"));
+      check("config: 915 에 actuated 표시 없음", !Object.values(CFG.crosswalks).some((c) => c.actuated));
+      const ex = CFG.displayOnlySignals || [];
+      check("①② 표시: 3162 ET·WT, 1091 WT 가 지도 표시 목록에 있고 신호표와 같은 좌표",
+        ex.map((x) => x.crosswalk_id + x.direction).join(",") === "3162ET,3162WT,1091WT" &&
+        ex.every((x) => { const cw = R.crosswalks.find((c) => c.id === x.crosswalk_id);
+          return cw && cw.lat === x.lat && cw.lon === x.lon && !!C.scheduleDirection(R, x.crosswalk_id, x.direction); }));
+      check("①② 표시: 3162 는 신호표 예측, 1091 WT 는 감응식이라 정보 없음",
+        C.makeSignalModel(R, 3162, "ET", null, { strict: true, dow: "mon" }).stateAt(H8).source === "table" &&
+        C.makeSignalModel(R, 1091, "WT", null, { strict: true, dow: "mon" }).stateAt(H8).source === "none");
       check("실제 값: 평일 15:30 1179 ET 는 구간 밖(14:43~16:49) → 정보 없음",
         C.makeSignalModel(R, 1179, "ET", null, { strict: true, dow: "mon" }).stateAt(15.5 * 3600).source === "none");
       const tr8 = C.updateTrack(null, { t: Date.UTC(2026, 11, 1, 0, 50), state: "red", remaining: 5 },
@@ -541,6 +556,53 @@
       check("실제 신호표: 모든 구간을 읽을 수 있고 초록 시간이 있음", bad === 0, bad);
       check("config 의 모든 횡단보도·방향이 신호표에 있음", Object.values(CFG.crosswalks).every((cw) =>
         !!C.scheduleDirection(R, cw.crosswalk_id, cw.direction)));
+    }
+
+    // ════════════════ 경로 선택 · 카드 (네이버 지도 방식) ════════════════
+    {
+      const mk = (id, name, totalSec, arriveSod, extra) => Object.assign({ ok: true, route: { id, name },
+        totalSec, arriveSod, compareSod: arriveSod, totalWait: 72, unreliable: false,
+        steps: [{ type: "walk" }, { type: "crosswalk", short: "④ 서쪽 옆길" }, { type: "walk" }, { type: "crosswalk", short: "⑤ 교회 앞" }] }, extra || {});
+      const rA = mk("A", "경로 A", 18 * 60, H7 + 18 * 60);
+      const rB2 = mk("B-2", "경로 B-2", 17 * 60 + 10, H7 + 1030);
+      const rC = mk("C", "경로 C", 16 * 60 - 20, H7 + 940, { unreliable: true, compareSod: H7 + 1000 });
+      const rBad = { ok: false, route: { id: "B-1", name: "경로 B-1" }, error: "x" };
+      const rInv = { ok: false, invalid: true, route: { id: "X", name: "경로 X" } };
+      const sumC = C.routeSummary(rC, true), sumB = C.routeSummary(rB2, false);
+      check("말풍선: 추천 = \"추천 16분\", 나머지 = \"경로 B-2 17분\"", sumC.bubble === "추천 16분" && sumB.bubble === "경로 B-2 17분", J([sumC.bubble, sumB.bubble]));
+      check("카드: 큰 글씨 걸리는 시간·도착 시각·횡단보도 수·신호 대기", sumB.minutesText === "17분" && sumB.arriveText === "07:18 도착" &&
+        sumB.crosswalks === 2 && sumB.waitText === "신호 대기 1분 12초" && !sumB.noinfo, J(sumB));
+      check("카드: 신호 정보 없는 횡단보도가 있으면 태그 + 도착 '약'", sumC.noinfo && sumC.arriveText === "약 07:16 도착");
+      const textOf = (o) => Object.values(o).filter((v) => typeof v === "string").join(" ");
+      check("글 설명 없음: 카드·말풍선에 경로 설명(→, 순서, 횡단보도 이름)이 없음",
+        [sumC, sumB].every((o) => !/→|순서|건너세요|옆길|교회 앞|강서로/.test(textOf(o))), textOf(sumC) + " / " + textOf(sumB));
+      const order = C.cardOrder([rA, rB2, rC, rBad, rInv], "B-2");
+      check("카드 순서: 추천(B-2)이 맨 앞, 나머지는 빠른 순, 계산 실패는 뒤, 쓸 수 없는 경로는 뺌",
+        order.map((r) => r.route.id).join(",") === "B-2,C,A,B-1", order.map((r) => r.route.id).join(","));
+      check("경로 선택: 고른 게 없으면 추천 경로", C.chooseSelected([rA, rB2, rC], "C", null) === "C");
+      check("경로 선택: 카드·선·말풍선으로 고른 경로(A)", C.chooseSelected([rA, rB2, rC], "C", "A") === "A");
+      check("경로 선택: 고른 경로가 계산 실패/사라지면 추천으로", C.chooseSelected([rA, rBad, rC], "C", "B-1") === "C" &&
+        C.chooseSelected([rA, rC], "C", "Z") === "C" && C.chooseSelected([], null, "A") === null);
+      // 지도 선: GPS 위치
+      const path = [[37.5495, 126.83625], [37.5480, 126.83625], [37.5480, 126.83647]];
+      let g1 = C.pathFromPosition(path, null);
+      check("지도 선: GPS 없음 → 경로 전체 실선, 점선 없음", g1.solid.length === 3 && g1.dashed === null);
+      g1 = C.pathFromPosition(path, { lat: 37.5510, lon: 126.8350 });
+      check("지도 선: GPS 가 경로에서 멀면 현재 위치 → 첫 지점 점선",
+        g1.dashed && g1.dashed[0][0] === 37.5510 && g1.dashed[1] === path[0] && g1.solid.length === 3, J(g1));
+      g1 = C.pathFromPosition(path, { lat: 37.5487, lon: 126.83627 });
+      check("지도 선: 경로 위(30m 안)면 지금 위치부터 실선, 지나온 부분은 안 그림",
+        g1.dashed === null && g1.solid.length === 3 && near(g1.solid[0][0], 37.5487, 1e-6) && near(g1.solid[0][1], 126.83625, 1e-9), J(g1));
+    }
+    if (sources && sources.app && sources.index) {
+      const a = sources.app, h = sources.index;
+      check("글 설명 없음: 화면 코드가 '순서로 건너세요' 문장·단계별 목록을 쓰지 않음",
+        !/orderSentence\(|orderCompareSentence\(|class="steps"|stepItem|순서로 건너세요/.test(a) &&
+        !/rc-order|order-compare|다른 경로와 세부 시간|id="routes"/.test(h));
+      check("화면: 지도 전체 + 동그란 버튼(현재 위치·설정) + 가로 카드 + 안내시작",
+        /id="btn-locate"/.test(h) && /id="btn-settings"/.test(h) && /id="cards"/.test(h) && /안내시작/.test(h) && /id="guide-panel"/.test(h));
+    } else {
+      skip("화면 소스 검사(글 설명 없음) — index.html/app.js 를 못 읽음 (웹 서버로 열기)");
     }
 
     // ════════════════ 실시간 값 + 신호표 ════════════════
@@ -670,11 +732,32 @@
       const L = (k) => CFG.crosswalks[k].length_m;
       check("config: 횡단보도 길이", L("daiso") === 28 && L("gangseoNorth") === 28 && L("gangseoSouth") === 28 &&
         L("sideWest") === 23 && L("sideEast") === 23 && L("church915") === 25);
-      check("config: 1179 횡단보도 4개 = 1179 교차로 좌표, 교회 = 915 좌표",
-        ["gangseoNorth", "gangseoSouth", "sideWest", "sideEast"].every((k) =>
-          CFG.crosswalks[k].lat === 37.5479585 && CFG.crosswalks[k].lon === 126.8363561) &&
-        CFG.crosswalks.daiso.lat === 37.54949 && CFG.crosswalks.daiso.lon === 126.8363497 &&
-        CFG.church.lat === 37.5459669 && CFG.church.lon === 126.83657);
+      const cwc = (k) => CFG.crosswalks[k];
+      check("config 좌표: ④ 4개가 서로 다른 점 (북 37.54812 · 남 37.54780 · 서쪽 옆길 126.83618 · 동쪽 옆길 126.83653)",
+        new Set(["gangseoNorth", "gangseoSouth", "sideWest", "sideEast"].map((k) => cwc(k).lat + "," + cwc(k).lon)).size === 4 &&
+        cwc("gangseoNorth").lat === 37.54812 && cwc("gangseoSouth").lat === 37.5478 &&
+        cwc("sideWest").lon === 126.83618 && cwc("sideEast").lon === 126.83653 &&
+        cwc("sideWest").lat === 37.54796 && cwc("daiso").lat === 37.54949 && cwc("church915").lat === 37.54597);
+      check("config 좌표: 강서로 횡단보도 양 끝 = 서쪽 인도 126.83625 ↔ 동쪽 인도 126.83647",
+        ["daiso", "gangseoNorth", "gangseoSouth", "church915"].every((k) =>
+          cwc(k).ends[0][1] === 126.83625 && cwc(k).ends[1][1] === 126.83647 && cwc(k).ends[0][0] === cwc(k).lat));
+      check("config 좌표: 옆길 횡단보도는 남↔북 (양 끝 경도 같음, 위도 다름)",
+        ["sideWest", "sideEast"].every((k) => cwc(k).axis === "ns" && cwc(k).ends[0][1] === cwc(k).ends[1][1] &&
+          cwc(k).ends[0][0] > cwc(k).ends[1][0]));
+      check("config: 교회는 동쪽 인도 쪽", CFG.church.lon >= 126.83647);
+      const has = (path, pt) => path.some((p) => Math.abs(p[0] - pt[0]) < 1e-9 && Math.abs(p[1] - pt[1]) < 1e-9);
+      check("경로 선(path): 모두 강서로 서쪽 인도(JOIN)에서 시작해 교회에서 끝남 (집 좌표 없음)",
+        routes.every((r) => Array.isArray(r.path) && r.path.length >= 3 &&
+          r.path[0][1] === 126.83625 && r.path[0][0] === routes[0].path[0][0] &&
+          r.path[r.path.length - 1][0] === CFG.church.lat && r.path[r.path.length - 1][1] === CFG.church.lon));
+      check("경로 선(path): 건너는 횡단보도의 양 끝을 모두 지남",
+        routes.every((r) => r.segments.filter((x) => x.type === "crosswalk").every((x) => has(r.path, x.ends[0]) && has(r.path, x.ends[1]))),
+        routes.map((r) => r.id).join());
+      const lonsBetween = (r, lat1, lat2) => r.path.filter((p) => p[0] < lat1 && p[0] > lat2).map((p) => p[1]);
+      check("경로 선(path): C 는 ④ 아래로 서쪽 인도, A·B-1·B-2 는 동쪽 인도로 ⑤ 쪽",
+        lonsBetween(routes.find((r) => r.id === "C"), 37.5478, 37.54597).every((x) => x === 126.83625) &&
+        ["A", "B-1", "B-2"].every((id) => routes.find((r) => r.id === id).path.some((p) => p[0] === 37.54597 && p[1] === 126.83647)));
+      check("경로 선(path): 말풍선 위치 있음", routes.every((r) => r.bubble && r.bubble.at.length === 2));
       check("config: 실시간 요청 간격 10초", CFG.POLL_INTERVAL_MS === 10000);
       check("config: 실시간 유지 기준 20초", CFG.LIVE_MAX_AGE_SEC === 20);
       check("config: 하루 한도 1000, 900에서 멈춤, 제자리 5분·30m",

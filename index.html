@@ -10,42 +10,42 @@
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <header class="topbar">
-    <button id="btn-back" class="icon-btn" aria-label="뒤로" hidden>←</button>
-    <h1>GreenWalk</h1>
+  <!-- ① 메인: 지도 전체 화면 + 아래 경로 카드 (네이버 지도 길찾기 방식) -->
+  <section id="screen-main" class="screen main-screen">
+    <div id="map" class="map" role="img" aria-label="경로와 횡단보도 신호 지도"></div>
+
     <span id="live-badge" class="live-badge gray">예상</span>
-    <button id="btn-settings" class="icon-btn gear" aria-label="설정">⚙</button>
-  </header>
-  <div id="quota-banner" class="quota-banner" hidden>오늘 실시간 한도 거의 다 씀 → 예상값 사용</div>
+    <div id="quota-banner" class="quota-banner" hidden>오늘 실시간 한도 거의 다 씀 → 예상값 사용</div>
 
-  <!-- ① 메인: 지도 + 큰 결과 카드 -->
-  <section id="screen-main" class="screen">
-    <div id="map" class="map" role="img" aria-label="횡단보도 신호 지도"></div>
+    <!-- 오른쪽 동그란 버튼 -->
+    <div class="fab-col">
+      <button id="btn-settings" class="fab" aria-label="설정">⚙</button>
+      <button id="btn-locate" class="fab" aria-label="현재 위치">◎</button>
+    </div>
 
-    <main>
+    <!-- 안내 모드: 위에 큰 안내 문구 + 다음 횡단보도 남은 초 -->
+    <div id="guide-panel" class="guide-panel gray" hidden>
+      <div id="gp-text" class="gp-text">평소처럼 걸어가세요</div>
+      <div id="gp-signal" class="gp-signal"></div>
+      <div id="gp-sub" class="gp-sub"></div>
+    </div>
+
+    <!-- 아래: 경로 카드(옆으로 넘김) + 안내시작 -->
+    <div id="sheet" class="sheet">
       <div id="global-msg" class="notice error" hidden></div>
-
-      <div id="result-card" class="result-card gray">
-        <div id="rc-headline" class="rc-headline">계산 준비 중…</div>
-        <div id="rc-guide" class="rc-guide"></div>
-        <div id="rc-guide-sub" class="rc-guide-sub"></div>
-        <div id="rc-order" class="rc-order"></div>
-        <div id="rc-status" class="rc-status"></div>
-      </div>
-
-      <div id="warnings"></div>
-
-      <details id="details" class="details">
-        <summary>다른 경로와 세부 시간</summary>
-        <div id="order-compare" class="notice plain"></div>
-        <div id="routes"></div>
-        <button id="btn-reset-progress" class="btn secondary">건넌 횡단보도 기록 지우기 (처음부터)</button>
-      </details>
-    </main>
+      <div id="sheet-msg" class="notice warn" hidden></div>
+      <div id="cards" class="cards" role="listbox" aria-label="경로"></div>
+      <button id="btn-guide-start" class="btn go">안내시작</button>
+    </div>
+    <button id="btn-guide-stop" class="btn stop" hidden>안내 종료</button>
   </section>
 
   <!-- ② 설정 (톱니바퀴) -->
   <section id="screen-settings" class="screen" hidden>
+    <header class="topbar">
+      <button id="btn-back" class="icon-btn" aria-label="뒤로">←</button>
+      <h1>설정</h1>
+    </header>
     <main>
       <div id="settings-welcome" class="notice warn" hidden>
         처음 한 번만: <b>비밀 코드</b>와 <b>평소 속도</b>를 넣어 주세요.
@@ -138,11 +138,18 @@
         <button id="btn-export-history" class="btn secondary">기록 내보내기(JSON)</button>
       </div>
 
+      <!-- 건넌 횡단보도 -->
+      <div class="card">
+        <h2>건넌 횡단보도</h2>
+        <p class="muted">GPS 로 건넌 횡단보도를 기억해 남은 경로만 계산해요. 잘못 기억했으면 지우세요.</p>
+        <div class="usage-row">건넌 횡단보도: <b id="passed-list">없음</b></div>
+        <button id="btn-reset-progress" class="btn secondary">건넌 횡단보도 기록 지우기 (처음부터)</button>
+      </div>
+
       <button id="btn-settings-done" class="btn primary">완료</button>
+      <p id="data-info" class="muted small"></p>
     </main>
   </section>
-
-  <footer id="data-info" class="muted small"></footer>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
           integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>

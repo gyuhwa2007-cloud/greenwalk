@@ -65,8 +65,10 @@
     passed: [],            // 건넌 횡단보도 키
     tracks: {},
     best: { id: null, since: 0 },
+    sel: { manualId: null, fittedId: null, shownCardId: null }, // 사람이 고른 경로(없으면 추천), 지도를 맞춘 경로, 보이게 넘긴 카드
+    mode: "browse",        // "browse" = 경로 카드 / "guide" = 안내 모드
     guide: null, guideKey: "",
-    map: null, mapFitted: false, markers: {}, lines: {}, me: null, meAcc: null,
+    map: null, markers: {}, lines: {}, me: null, meAcc: null,
   };
 
   // ───────────────────────── localStorage ─────────────────────────
@@ -117,15 +119,13 @@
   function show(screen) {
     $("screen-main").hidden = screen !== "main";
     $("screen-settings").hidden = screen !== "settings";
-    $("btn-back").hidden = screen === "main";
-    $("btn-settings").hidden = screen !== "main";
     if (screen === "settings") renderSettings();
     if (screen === "main") {
       closePanel();
       setTimeout(() => {
         if (!S.map) return;
         S.map.invalidateSize();
-        if (!S.mapFitted) { fitMap(); S.mapFitted = true; }
+        if (S.sel.fittedId) fitRoute(S.sel.fittedId);
       }, 50);
       tick();
     }
@@ -153,6 +153,8 @@
     $("code-input").placeholder = loadCode() ? "저장됨 · 바꾸려면 새로 입력" : "비밀 코드";
     $("guide-m").value = loadGuideM();
     $("history-count").textContent = `${Object.keys(S.hist).length}개`;
+    $("passed-list").textContent = S.passed.length
+      ? S.passed.map((k) => CFG.crosswalks[k].short).join(", ") : "없음";
     updateQuotaUi();
   }
 
@@ -594,31 +596,55 @@
     S.tracks = {};
     S.guide = null;
     S.best = { id: null, since: 0 };
-    tick();
+    renderSettings();
   });
 
   // ───────────────────────── 지도 (Leaflet + OSM) ─────────────────────────
+  const EXTRA = (CFG.displayOnlySignals || []).filter((x) => Number.isFinite(x.lat) && Number.isFinite(x.lon));
+
   function initMap() {
     if (typeof L === "undefined") {
-      $("map").innerHTML = '<p class="notice warn" style="margin:12px">지도를 불러오지 못했어요. 계산과 안내는 그대로 동작해요.</p>';
+      $("map").innerHTML = '<p class="notice warn" style="margin:70px 12px">지도를 불러오지 못했어요. 계산과 안내는 그대로 동작해요.</p>';
       return;
     }
-    const map = L.map("map", { zoomControl: true, attributionControl: true })
-      .setView([CFG.crosswalks.gangseoNorth.lat, CFG.crosswalks.gangseoNorth.lon], 17); // 처음 보기 (나중에 fitMap)
+    const c0 = CFG.crosswalks[CW_KEYS[0]];
+    const map = L.map("map", { zoomControl: false, attributionControl: true })
+      .setView([c0.lat, c0.lon], 17); // 처음 보기 (경로를 고르면 그 경로에 맞춤)
     L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
       maxZoom: 19,
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
     }).addTo(map);
     S.map = map;
+    map.createPane("routesDim").style.zIndex = 410;  // 선택 안 된 경로
+    map.createPane("routesSel").style.zIndex = 420;  // 선택한 경로 (맨 위)
 
+    // 경로 선: 선택 안 됨 = 얇은 회청색 / 선택 = 흰 테두리 + 굵은 파란 선. 누르면 그 경로 선택
     for (const r of ROUTES) {
-      S.lines[r.id] = L.polyline([], { color: "#1d4ed8", weight: 3, opacity: 0.25 }).addTo(map);
+      const pick = (e) => { if (e) L.DomEvent.stopPropagation(e); selectRoute(r.id, true); };
+      const hit = L.polyline([], { pane: "routesDim", color: "#000", weight: 22, opacity: 0, interactive: true }).addTo(map);
+      const dim = L.polyline([], { pane: "routesDim", color: "#9fb2c6", weight: 5, opacity: 0.95, interactive: false }).addTo(map);
+      const outline = L.polyline([], { pane: "routesSel", color: "#fff", weight: 13, opacity: 1, interactive: false });
+      const main = L.polyline([], { pane: "routesSel", color: "#1f6feb", weight: 8, opacity: 1, interactive: false });
+      const dash = L.polyline([], { pane: "routesSel", color: "#1f6feb", weight: 4, opacity: 0.9, dashArray: "2 9", interactive: false });
+      hit.on("click", pick);
+      const bubble = L.marker(r.bubble ? r.bubble.at : [c0.lat, c0.lon], { keyboard: false, zIndexOffset: 500 }).on("click", pick);
+      S.lines[r.id] = { hit, dim, outline, main, dash, bubble, html: "", sel: null };
     }
+    // 횡단보도: 양 끝을 잇는 짧은 선 + 신호 표시
     for (const key of CW_KEYS) {
       const cw = CFG.crosswalks[key];
-      L.circleMarker([cw.lat, cw.lon], { radius: 4, color: "#111", weight: 2, fillColor: "#fff", fillOpacity: 1 })
-        .addTo(map);
-      S.markers[key] = { marker: L.marker([cw.lat, cw.lon], { keyboard: false }).addTo(map), html: "" };
+      if (cw.ends) {
+        L.polyline(cw.ends, { color: "#fff", weight: 7, opacity: 0.95, interactive: false }).addTo(map);
+        L.polyline(cw.ends, { color: "#333", weight: 7, opacity: 0.9, dashArray: "3 4", interactive: false }).addTo(map);
+      } else {
+        L.circleMarker([cw.lat, cw.lon], { radius: 4, color: "#111", weight: 2, fillColor: "#fff", fillOpacity: 1 }).addTo(map);
+      }
+      S.markers[key] = { marker: L.marker([cw.lat, cw.lon], { keyboard: false, zIndexOffset: 1000 }).addTo(map), html: "" };
+    }
+    // ①② 신호 표시만 (경로 비교에는 쓰지 않음)
+    for (const x of EXTRA) {
+      L.circleMarker([x.lat, x.lon], { radius: 4, color: "#111", weight: 2, fillColor: "#fff", fillOpacity: 1 }).addTo(map);
+      S.markers[x.key] = { marker: L.marker([x.lat, x.lon], { keyboard: false, title: x.short }).addTo(map), html: "", extra: x };
     }
     const ch = CFG.church;
     L.marker([ch.lat, ch.lon], {
@@ -631,17 +657,25 @@
   function drawMe(lat, lon, acc) {
     if (!S.map) return;
     if (!S.me) {
-      S.meAcc = L.circle([lat, lon], { radius: acc, color: "#2563eb", weight: 1, fillOpacity: 0.1 }).addTo(S.map);
+      S.meAcc = L.circle([lat, lon], { radius: acc, color: "#2563eb", weight: 1, fillOpacity: 0.1, interactive: false }).addTo(S.map);
       S.me = L.circleMarker([lat, lon], { radius: 9, color: "#fff", weight: 3, fillColor: "#2563eb", fillOpacity: 1 }).addTo(S.map);
       return;
     }
     S.me.setLatLng([lat, lon]);
     S.meAcc.setLatLng([lat, lon]).setRadius(acc);
   }
-  function fitMap() {
-    const pts = CW_KEYS.map((k) => [CFG.crosswalks[k].lat, CFG.crosswalks[k].lon]);
-    pts.push([CFG.church.lat, CFG.church.lon]);
-    S.map.fitBounds(pts, { padding: [36, 36] });
+
+  /** 지도를 경로 하나가 다 보이게 맞춤 (아래 카드·위 안내에 가리지 않게 여백) */
+  function fitRoute(id) {
+    if (!S.map) return;
+    const r = ROUTES.find((x) => x.id === id);
+    if (!r || !r.path) return;
+    const pts = r.path.slice();
+    const p = usablePos();
+    if (p) pts.push([p.lat, p.lon]);
+    const sheet = $("sheet");
+    const bottom = sheet && !sheet.hidden ? sheet.offsetHeight : 80;
+    S.map.fitBounds(pts, { paddingTopLeft: [40, 80], paddingBottomRight: [80, bottom + 30], maxZoom: 18 });
   }
 
   /** 신호 표시를 점의 어느 쪽에 붙일지 (겹침 방지) */
@@ -654,10 +688,21 @@
       default: return [-gap, h / 2]; // "e"
     }
   }
+  /** 말풍선 위치: 점에서 어느 쪽으로 띄울지 */
+  function bubbleAnchor(side, w) {
+    const h = 30, g = 10;
+    switch (side) {
+      case "ne": return [-g, h + g];
+      case "nw": return [w + g, h + g];
+      case "se": return [-g, -g];
+      case "sw": return [w + g, -g];
+      case "w": return [w + g, h / 2];
+      default: return [-g, h / 2]; // "e"
+    }
+  }
 
   /** 횡단보도 하나의 지금 신호: 색, 남은 초, 출처(실시간 / 이어서 / 예상 / 정보 없음) */
-  function signalNow(key, nowSod, M) {
-    const cw = CFG.crosswalks[key];
+  function signalNow(cw, nowSod, M) {
     const model = S.table ? M.modelFor(cw.crosswalk_id, cw.direction) : null;
     const st = model ? model.stateAt(nowSod) : null;
     if (!st || st.source === "none") {
@@ -676,42 +721,71 @@
 
   function updateMarkers(nowSod, M, routeKeys) {
     const counts = { live: 0, chain: 0 };
-    for (const key of CW_KEYS) {
-      const s = signalNow(key, nowSod, M);
-      if (s.source === "live") counts.live++;
-      if (s.source === "chain") counts.chain++;
-      if (!S.map) continue;
-      const on = routeKeys.has(key) ? " on-route" : "";
-      const small = s.noinfo ? " noinfo" : "";
-      const html = `<div class="sig ${s.tone}${on}${small}"><span class="sec">${s.sec}</span><span class="src">${s.src}</span></div>`;
+    for (const key of Object.keys(S.markers).length ? Object.keys(S.markers) : CW_KEYS) {
       const m = S.markers[key];
+      const cw = m && m.extra ? m.extra : CFG.crosswalks[key];
+      const s = signalNow(cw, nowSod, M);
+      if (!(m && m.extra)) {
+        if (s.source === "live") counts.live++;
+        if (s.source === "chain") counts.chain++;
+      }
+      if (!S.map || !m) continue;
+      const cls = (routeKeys.has(key) ? " on-route" : "") + (s.noinfo ? " noinfo" : "") + (m.extra ? " extra" : "");
+      const name = m.extra ? `<span class="src">${esc(m.extra.short)}</span>` : "";
+      const html = `<div class="sig ${s.tone}${cls}">${name}<span class="sec">${s.sec}</span><span class="src">${s.src}</span></div>`;
       if (m.html !== html) {
         m.html = html;
         m.marker.setIcon(L.divIcon({
-          className: "sig-icon", html, iconSize: [56, 44],
-          iconAnchor: iconAnchor(CFG.crosswalks[key].labelSide),
+          className: "sig-icon", html, iconSize: [56, m.extra ? 56 : 44],
+          iconAnchor: iconAnchor(cw.labelSide),
         }));
       }
     }
     return counts;
   }
 
-  function updateLines(results, bestId) {
+  /** 경로 선·말풍선 그리기: 선택한 경로만 강조 */
+  function drawRoutes(results, bestId, selId) {
     if (!S.map) return;
-    const p = usablePos();
+    const pos = usablePos();
     for (const r of ROUTES) {
+      const L1 = S.lines[r.id];
       const res = results.find((x) => x.route.id === r.id);
-      const pts = [];
-      if (p) pts.push([p.lat, p.lon]);
-      const segs = res && res.ok ? res.route.segments : r.segments;
-      for (const s of segs) if (s.type === "crosswalk") pts.push([s.lat, s.lon]);
-      pts.push([CFG.church.lat, CFG.church.lon]);
-      const isBest = r.id === bestId;
-      const line = S.lines[r.id];
-      line.setLatLngs(res && res.invalid ? [] : pts);
-      line.setStyle(isBest ? { weight: 8, opacity: 0.85 } : { weight: 3, opacity: 0.25 });
-      if (isBest) line.bringToFront();
+      // 안내 모드에서는 선택한 경로만 보여 줌
+      const usable = res && !res.invalid && (S.mode !== "guide" || r.id === selId);
+      const sel = usable && r.id === selId;
+      const geo = usable ? C.pathFromPosition(r.path, sel ? pos : null) : { solid: [], dashed: null };
+      L1.hit.setLatLngs(usable ? r.path : []);
+      L1.dim.setLatLngs(usable && !sel ? r.path : []);
+      if (sel) {
+        L1.outline.setLatLngs(geo.solid).addTo(S.map);
+        L1.main.setLatLngs(geo.solid).addTo(S.map);
+        L1.dash.setLatLngs(geo.dashed || []).addTo(S.map);
+      } else {
+        L1.outline.remove(); L1.main.remove(); L1.dash.remove();
+      }
+      // 말풍선: "추천 16분" / "경로 B-2 17분" — 선택된 것만 파란 배경
+      if (!usable || !res.ok || !r.bubble) { L1.bubble.remove(); L1.html = ""; continue; }
+      const sm = C.routeSummary(res, r.id === bestId);
+      const html = `<div class="bubble${sel ? " sel" : ""}">${esc(sm.bubble)}</div>`;
+      if (L1.html !== html) {
+        L1.html = html;
+        const w = Math.round(sm.bubble.length * (sel ? 11 : 10) + 26);
+        L1.bubble.setIcon(L.divIcon({ className: "bubble-icon", html, iconSize: [w, 30],
+          iconAnchor: bubbleAnchor(r.bubble.side, w) }));
+        L1.bubble.setZIndexOffset(sel ? 900 : 500);
+      }
+      if (!S.map.hasLayer(L1.bubble)) L1.bubble.addTo(S.map);
     }
+  }
+
+  // ───────────────────────── 경로 선택 ─────────────────────────
+  /** 경로 선택 (카드·선·말풍선을 누름). 지도를 그 경로에 맞춤 */
+  function selectRoute(id, byUser) {
+    if (byUser) S.sel.manualId = id;
+    S.sel.fittedId = id;
+    fitRoute(id);
+    tick();
   }
 
   // ───────────────────────── 계산 + 그리기 (1초마다) ─────────────────────────
@@ -744,10 +818,10 @@
     return cur;
   }
 
-  /** 지금 해야 할 안내 (빨리 / 천천히 / 그대로) */
-  function guidanceFor(best, nowSod, M, sp) {
-    const rem = best.rem;
-    const next = best.steps.find((s) => s.type === "crosswalk");
+  /** 지금 해야 할 안내 (빨리 / 천천히 / 그대로) — 선택한 경로 기준 */
+  function guidanceFor(route, nowSod, M, sp) {
+    const rem = route.rem;
+    const next = route.steps.find((s) => s.type === "crosswalk");
     const D = rem.distanceToNext;
     if (!next) {
       return { kind: "done", tone: "gray", text: "평소처럼 걸어가세요",
@@ -755,12 +829,12 @@
     }
     if (D == null) {
       return { kind: "nogps", tone: "gray", text: "평소 속도로 출발하세요",
-        sub: S.gpsError || "GPS 위치가 잡히면 걷는 동안 ‘빨리 / 천천히’를 알려 드려요." };
+        sub: S.gpsError || "GPS 위치가 잡히면 ‘빨리 / 천천히’를 알려 드려요." };
     }
     const guideM = loadGuideM();
     if (D > guideM) {
       return { kind: "far", tone: "gray", text: "평소처럼 걸어가세요",
-        sub: `${next.short}까지 약 ${Math.round(D)} m · ${guideM} m 안에서 신호 안내 시작` };
+        sub: `${next.short}까지 약 ${Math.round(D)} m` };
     }
     const model = M.modelFor(next.crosswalkId, next.direction);
     if (!model) return { kind: "noinfo", tone: "gray", text: "신호 정보 없음 – 신호 보고 건너세요", sub: next.short };
@@ -770,7 +844,6 @@
       marginSec: CFG.SAFETY_MARGIN_SEC,
     });
     g.sub = `${next.short}까지 약 ${Math.round(D)} m`;
-    if (!sp.fast && g.kind !== "keep" && g.kind !== "noinfo") g.sub += " · 빠른 걸음 속도를 설정하면 ‘조금 빨리’ 안내도 해요";
     return g;
   }
 
@@ -785,22 +858,24 @@
     if (!sp.normal) {
       S.poll.ids = [];
       updateBadge(updateMarkers(nowSod, M, new Set()));
-      setText($("rc-headline"), "평소 속도를 먼저 설정해 주세요 (오른쪽 위 ⚙)");
-      setText($("rc-guide"), "");
+      showMsg($("sheet-msg"), "평소 속도를 먼저 설정해 주세요 (오른쪽 위 ⚙)", "warn");
+      setHtml($("cards"), "");
       return;
     }
 
     const results = computeAll(nowSod, M, sp);
     const best = pickBest(results, nowMs);
-    // 다음 실시간 요청에 필요한 교차로 (걷는 중 = GPS 위치가 잡혀 있음)
-    S.poll.ids = C.signalIdsToPoll(results, best, !!usablePos());
+    const selId = C.chooseSelected(results, best ? best.route.id : null, S.sel.manualId);
+    const sel = results.find((r) => r.ok && r.route.id === selId) || null;
+    // 다음 실시간 요청에 필요한 교차로 (걷는 중 = GPS 위치가 잡혀 있음) — 선택한 경로 기준
+    S.poll.ids = C.signalIdsToPoll(results, sel, !!usablePos());
     maybePoll();
-    const routeKeys = new Set(best ? best.steps.filter((s) => s.type === "crosswalk").map((s) => s.key) : []);
+    const routeKeys = new Set(sel ? sel.steps.filter((s) => s.type === "crosswalk").map((s) => s.key) : []);
     updateBadge(updateMarkers(nowSod, M, routeKeys));
-    updateLines(results, best ? best.route.id : null);
-    renderCard(best, results, nowSod, nowMs, M, sp);
-    renderWarnings(results);
-    renderDetails(results, best);
+    drawRoutes(results, best ? best.route.id : null, selId);
+    renderSheet(results, best, selId);
+    renderGuide(sel, nowSod, nowMs, M, sp);
+    if (selId && S.sel.fittedId === null) { S.sel.fittedId = selId; fitRoute(selId); } // 처음 한 번 맞춤
   }
 
   /** 위쪽 표시: 실시간 / 이어서 / 예상 */
@@ -811,126 +886,111 @@
     badge.className = "live-badge " + (counts.live || counts.chain ? "green" : "gray");
   }
 
-  function renderCard(best, results, nowSod, nowMs, M, sp) {
-    const card = $("result-card");
-    if (!best) {
-      card.className = "result-card gray";
-      setHtml($("rc-headline"), "계산할 수 있는 경로가 없어요");
-      setText($("rc-guide"), "");
-      setText($("rc-guide-sub"), "아래 ‘다른 경로와 세부 시간’에서 이유를 확인하세요.");
-      setText($("rc-order"), "");
+  /** 한 줄 알림 (비밀 코드·연결 문제만. 정보는 최소로) */
+  function sheetNotice() {
+    if (CFG.DISTANCES_ARE_EXAMPLES) return ["warn", "config.js 의 거리가 아직 예시 값이에요."];
+    const st = S.api.status;
+    if (st === "nocode") return ["warn", "비밀 코드가 없어 예상 신호만 써요 (⚙)"];
+    if (st === "unauthorized") return ["error", "비밀 코드가 맞지 않아요 (⚙)"];
+    if (!S.poll.quotaBlocked && !S.poll.idle && st === "error") return ["warn", "실시간 신호를 받지 못했어요 · 예상으로 계산"];
+    return null;
+  }
+
+  /** 아래 경로 카드: 추천이 맨 앞, 누르면 선택 */
+  function renderSheet(results, best, selId) {
+    const n = sheetNotice();
+    if (n) showMsg($("sheet-msg"), n[1], n[0]); else showMsg($("sheet-msg"), "", "");
+    const list = C.cardOrder(results, best ? best.route.id : null);
+    if (!list.length) {
+      setHtml($("cards"), '<div class="rcard failed">계산할 수 있는 경로가 없어요</div>');
       return;
     }
-    const next = best.steps.find((s) => s.type === "crosswalk");
-    const gKey = best.route.id + ":" + (next ? next.key : "end");
+    setHtml($("cards"), list.map((r) => {
+      if (!r.ok) {
+        return `<button class="rcard failed" data-route="${esc(r.route.id)}" disabled>
+          <div class="rc-title">${esc(r.route.name)}</div><div class="rc-meta">계산할 수 없어요</div></button>`;
+      }
+      const s = C.routeSummary(r, best && r.route.id === best.route.id);
+      return `<button class="rcard${r.route.id === selId ? " sel" : ""}" data-route="${esc(r.route.id)}" role="option" aria-selected="${r.route.id === selId}">
+        <div class="rc-title${best && r.route.id === best.route.id ? " best" : ""}">${esc(s.title)}</div>
+        <div class="rc-min">${esc(s.minutesText)}</div>
+        <div class="rc-arr">${esc(s.arriveText)}</div>
+        <div class="rc-meta">횡단보도 ${s.crosswalks}개 · ${esc(s.waitText)}</div>
+        ${s.noinfo ? '<span class="tag est noinfo-tag">신호 정보 없는 횡단보도 포함</span>' : ""}
+      </button>`;
+    }).join(""));
+    $("btn-guide-start").disabled = !results.some((r) => r.ok && r.route.id === selId);
+    // 선택한 경로의 카드가 보이게 옆으로 넘김 (지도에서 골랐거나, 카드 순서가 바뀌었을 때)
+    const idx = list.findIndex((r) => r.route.id === selId);
+    const shown = `${selId}@${idx}`;
+    if (shown !== S.sel.shownCardId) {
+      S.sel.shownCardId = shown;
+      const c = $("cards").querySelector(`.rcard[data-route="${selId}"]`);
+      if (c) $("cards").scrollTo({ left: c.offsetLeft - 14, behavior: "smooth" });
+    }
+  }
+  $("cards").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-route]");
+    if (b && !b.disabled) selectRoute(b.dataset.route, true);
+  });
+
+  // ───────────────────────── 안내 모드 ─────────────────────────
+  function setMode(mode) {
+    S.mode = mode;
+    const guide = mode === "guide";
+    $("sheet").hidden = guide;
+    $("guide-panel").hidden = !guide;
+    $("btn-guide-stop").hidden = !guide;
+    S.guide = null;
+    S.guideKey = "";
+    if (guide) {
+      const p = usablePos();
+      if (p && S.map) S.map.setView([p.lat, p.lon], 18);
+    } else if (S.sel.fittedId) {
+      setTimeout(() => fitRoute(S.sel.fittedId), 50);
+    }
+    tick();
+  }
+  $("btn-guide-start").addEventListener("click", () => {
+    // 안내 중에는 지금 선택한 경로로 고정
+    const cur = document.querySelector(".rcard.sel");
+    if (cur) S.sel.manualId = cur.dataset.route;
+    setMode("guide");
+  });
+  $("btn-guide-stop").addEventListener("click", () => setMode("browse"));
+
+  /** 안내 모드 화면: 큰 안내 문구 + 다음 횡단보도 남은 초 */
+  function renderGuide(sel, nowSod, nowMs, M, sp) {
+    if (S.mode !== "guide") return;
+    if (!sel) {
+      $("guide-panel").className = "guide-panel gray";
+      setText($("gp-text"), "계산할 수 있는 경로가 없어요");
+      setHtml($("gp-signal"), "");
+      setText($("gp-sub"), "");
+      return;
+    }
+    const next = sel.steps.find((s) => s.type === "crosswalk");
+    const gKey = sel.route.id + ":" + (next ? next.key : "end");
     if (gKey !== S.guideKey) { S.guide = null; S.guideKey = gKey; }
-    S.guide = C.stabilizeGuidance(S.guide, guidanceFor(best, nowSod, M, sp), nowMs,
-      { holdMs: CFG.GUIDE_HOLD_MS });
+    S.guide = C.stabilizeGuidance(S.guide, guidanceFor(sel, nowSod, M, sp), nowMs, { holdMs: CFG.GUIDE_HOLD_MS });
     const g = S.guide.shown;
-
-    card.className = "result-card " + g.tone;
-    setHtml($("rc-headline"),
-      `지금 출발 → <b>${esc(best.route.name)}</b> · <span class="arrive">${best.unreliable ? "약 " : ""}${C.formatHM(best.arriveSod)} 도착</span>` +
-      (best.unreliable ? ` <span class="tag est noinfo-tag">신호 정보 없는 횡단보도 포함</span>` : ""));
-    setText($("rc-guide"), g.text);
-    setText($("rc-guide-sub"), g.sub || "");
-
-    // 건너는 순서 (우장산역 사거리는 순서 비교 문장)
-    const oc = CFG.orderCompare;
-    const cmp = oc ? C.compareOrders(results, oc.routes) : null;
-    let order = C.orderSentence(best);
-    if (cmp && oc.routes.includes(best.route.id) && cmp.faster.route.id === best.route.id) {
-      order = C.orderCompareSentence(cmp, oc.place);
+    $("guide-panel").className = "guide-panel " + g.tone;
+    setText($("gp-text"), g.text);
+    let sig = "";
+    if (next) {
+      const s = signalNow(CFG.crosswalks[next.key], nowSod, M);
+      sig = s.noinfo ? "<small>신호 정보 없음</small>"
+        : `${s.tone === "green" ? "초록" : "빨강"} ${s.sec}초 <small>${esc(s.src)}</small>`;
     }
-    setText($("rc-order"), order);
-
-    const n = best.steps.filter((s) => s.type === "crosswalk");
-    const cnt = (src) => n.filter((s) => s.source === src).length;
-    const parts = [["live", "실시간"], ["chain", "이어서 계산"], ["history", "예상(기록)"], ["table", "예상"], ["none", "정보 없음"]]
-      .map(([k, label]) => (cnt(k) ? `${label} ${cnt(k)}곳` : "")).filter(Boolean).join(" / ");
-    const pos = usablePos();
-    setText($("rc-status"),
-      `총 ${C.formatDuration(best.totalSec)} · 신호 대기 ${C.formatDuration(best.totalWait)} · 신호 ${parts}` +
-      ` · ${pos ? `GPS ±${Math.round(pos.acc)} m` : "GPS 없음"}`);
+    setHtml($("gp-signal"), sig);
+    setText($("gp-sub"), g.sub || "");
   }
 
-  function renderWarnings(results) {
-    const w = [];
-    if (CFG.DISTANCES_ARE_EXAMPLES) w.push(["warn", "config.js 의 거리·좌표가 아직 <b>예시 값</b>이에요. 실제 값을 넣어야 정확해요."]);
-    const st = S.api.status;
-    if (st === "nocode") w.push(["warn", "비밀 코드가 없어 <b>예상</b> 신호만 써요. 오른쪽 위 ⚙ 에서 입력하세요."]);
-    if (st === "unauthorized") w.push(["error", "비밀 코드가 맞지 않아요. 오른쪽 위 ⚙ 에서 바꿔 주세요. (지금은 예상 신호)"]);
-    if (S.poll.quotaBlocked) {
-      // 화면 위 띠로 이미 알림 — 오류 문구는 띄우지 않음
-    } else if (S.poll.idle) {
-      w.push(["plain", "5분 동안 거의 움직이지 않아 실시간 요청을 쉬고 있어요. 움직이면 다시 시작해요. (지금은 <b>예상</b> 신호)"]);
-    } else if (st === "error") {
-      w.push(["warn", "실시간 신호를 받지 못했어요. 마지막 기준점으로 <b>이어서 계산</b>하거나 <b>예상</b> 신호로 계산해요."]);
-    }
-    if (results.some((r) => r.ok && r.unreliable)) {
-      w.push(["warn", "일부 횡단보도는 이 요일·시간대 신호 정보가 없거나 감응식이에요 – <b>신호 보고 건너세요</b>. " +
-        "도착 시각은 평균 대기 시간으로 어림한 값(약)이고, 경로 비교는 최악 대기(빨간불 전체)로 해요."]);
-    }
-    if (S.passed.length) {
-      const names = S.passed.map((k) => esc(CFG.crosswalks[k].short)).join(", ");
-      w.push(["ok", `건넌 횡단보도: ${names}`]);
-    }
-    setHtml($("warnings"), w.map(([k, t]) => `<div class="notice ${k}">${t}</div>`).join(""));
-  }
-
-  function renderDetails(results, best) {
-    const oc = CFG.orderCompare;
-    const cmp = oc ? C.compareOrders(results, oc.routes) : null;
-    setText($("order-compare"), cmp ? C.orderCompareSentence(cmp, oc.place) : "");
-    setHtml($("routes"), results.map((r) => routeCard(r, best && r.route.id === best.route.id)).join(""));
-  }
-
-  function routeCard(r, isBest) {
-    if (!r.ok) {
-      return `<div class="route failed"><h3>${esc(r.route.name)}</h3>
-        <div class="notice ${r.invalid ? "plain" : "error"}">${r.invalid ? "" : "계산할 수 없어요: "}${esc(r.error)}</div></div>`;
-    }
-    const cws = r.steps.filter((s) => s.type === "crosswalk").map((s) => esc(s.short)).join(" → ");
-    return `<div class="route ${isBest ? "best" : ""}">
-      ${isBest ? '<span class="badge-best">추천</span>' : ""}
-      <h3>${esc(r.route.name)} <span class="muted small">${cws || "남은 횡단보도 없음"}</span></h3>
-      ${r.unreliable ? '<span class="tag est noinfo-tag">신호 정보 없는 횡단보도 포함</span>' : ""}
-      <div class="arrive">${r.unreliable ? "약 " : ""}${C.formatClock(r.arriveSod)} 도착</div>
-      <div class="muted">총 ${C.formatDuration(r.totalSec)} · 신호 대기 ${C.formatDuration(r.totalWait)}</div>
-      ${r.unreliable ? `<div class="muted small">비교는 최악 대기(빨간불 전체) 기준: 늦으면 ${C.formatClock(r.worstArriveSod)} 도착</div>` : ""}
-      <ul class="steps">${r.steps.map(stepItem).join("")}</ul>
-    </div>`;
-  }
-
-  function stepItem(s) {
-    if (s.type === "walk") {
-      return `<li class="walk">🚶 ${esc(s.label)} · ${Math.round(s.distance)} m${s.fromGps ? " (GPS)" : ""} · ${C.formatDuration(s.duration)}</li>`;
-    }
-    let state;
-    if (s.arrivalState.isGreen && !s.missedShortGreen) state = '<span class="tag green">초록불 · 바로 건넘</span>';
-    else if (s.missedShortGreen) state = `<span class="tag red">초록 ${Math.floor(s.arrivalState.remaining)}초 남음 · 다음 신호</span>`;
-    else state = '<span class="tag red">빨간불</span>';
-    if (s.unreliable) {
-      return `<li>
-      <div class="xw-name">🚦 ${esc(s.label)} <span class="tag est">신호 정보 없음</span>
-        <span class="muted small">(${esc(s.crosswalkId)} ${esc(s.direction)})</span></div>
-      <div class="kv"><span>도착 예상</span><b>${C.formatClock(s.arrive)}</b></div>
-      <div class="kv"><b>신호 정보 없음 – 신호 보고 건너세요</b></div>
-      <div class="kv muted small"><span>대기 시간은 평균으로 어림: 약 ${C.formatDuration(s.wait)}</span></div>
-    </li>`;
-    }
-    const label = sourceLabel({ source: s.source, baseAgeSec: s.baseAgeSec }, true);
-    const src = `<span class="tag ${s.source === "live" || s.source === "chain" ? "live" : "est"}">${label}</span>`;
-    return `<li>
-      <div class="xw-name">🚦 ${esc(s.label)} ${src}
-        <span class="muted small">(${esc(s.crosswalkId)} ${esc(s.direction)})</span></div>
-      <div class="kv"><span>도착 예상</span><b>${C.formatClock(s.arrive)}</b></div>
-      <div class="kv"><span>도착 시 신호</span>${state}</div>
-      <div class="kv"><span>신호 대기</span><span class="${s.wait < 0.5 ? "wait-0" : "wait-pos"}">${C.formatDuration(s.wait)}</span></div>
-      <div class="kv"><span>건너기 시작</span><b>${C.formatClock(s.crossStart)}</b></div>
-      <div class="kv muted small"><span>건너는 데 ${C.formatDuration(s.crossSec)} (${s.length} m) + 여유 ${CFG.SAFETY_MARGIN_SEC}초</span></div>
-    </li>`;
-  }
+  $("btn-locate").addEventListener("click", () => {
+    const p = usablePos() || S.pos;
+    if (p && S.map) { S.map.setView([p.lat, p.lon], 18); return; }
+    showMsg($("sheet-msg"), S.gpsError || "현재 위치를 찾는 중이에요.", "warn");
+  });
 
   // ───────────────────────── 시작 ─────────────────────────
   async function loadSignalTable() {

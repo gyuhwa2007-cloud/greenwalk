@@ -43,8 +43,18 @@
       x.send();
       if (x.status === 200 || (x.status === 0 && x.responseText)) realTable = JSON.parse(x.responseText);
     } catch (e) { realTable = null; }
+    // 화면 소스 (글 설명이 없는지 검사용)
+    function readText(url) {
+      try {
+        const x = new XMLHttpRequest();
+        x.open("GET", url, false);
+        x.send();
+        return x.status === 200 || (x.status === 0 && x.responseText) ? x.responseText : null;
+      } catch (e) { return null; }
+    }
+    const sources = { app: readText("app.js"), index: readText("index.html") };
     try {
-      window.runGreenWalkTests(window.GreenWalkCalc, window.GreenWalkTData, window.GREENWALK_CONFIG, check, realTable, skip);
+      window.runGreenWalkTests(window.GreenWalkCalc, window.GreenWalkTData, window.GREENWALK_CONFIG, check, realTable, skip, sources);
     } catch (e) {
       check("테스트 실행 중 오류", false, e && e.stack ? e.stack : String(e));
     }

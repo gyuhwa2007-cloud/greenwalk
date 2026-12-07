@@ -1110,6 +1110,76 @@
     return { side: side !== 0 ? side : prevSide, crossed: false };
   }
 
+  // ───────────────────────── 경로 선택 · 카드 · 지도 선 ─────────────────────────
+
+  /** 걸리는 시간(분) — 카드·말풍선 큰 글씨용 (최소 1분) */
+  function routeMinutes(result) {
+    return Math.max(1, Math.round((result.totalSec || 0) / 60));
+  }
+
+  /**
+   * 경로 카드·말풍선에 쓸 값 (글로 쓴 경로 설명은 넣지 않음: 시간·도착·횡단보도 수·신호 대기만)
+   * @returns {{id, title, bubble, minutes, minutesText, arriveText, crosswalks, waitText, noinfo}}
+   */
+  function routeSummary(result, isBest) {
+    const min = routeMinutes(result);
+    const title = isBest ? "추천" : result.route.name;
+    const cws = (result.steps || []).filter((s) => s.type === "crosswalk").length;
+    return {
+      id: result.route.id,
+      title,
+      bubble: `${title} ${min}분`,
+      minutes: min,
+      minutesText: `${min}분`,
+      arriveText: `${result.unreliable ? "약 " : ""}${formatHM(result.arriveSod)} 도착`,
+      crosswalks: cws,
+      waitText: `신호 대기 ${formatDuration(result.totalWait || 0)}`,
+      noinfo: !!result.unreliable,
+    };
+  }
+
+  /** 카드 순서: 추천 경로가 맨 앞, 나머지는 (비교 기준) 빠른 순. 쓸 수 없는(invalid) 경로는 뺌 */
+  function cardOrder(results, bestId) {
+    const list = sortResults(results.filter((r) => !r.invalid));
+    const i = list.findIndex((r) => r.ok && r.route.id === bestId);
+    if (i > 0) list.unshift(list.splice(i, 1)[0]);
+    return list;
+  }
+
+  /**
+   * 지금 선택된 경로 id: 사람이 고른 경로(manualId)가 계산 가능하면 그것, 아니면 추천 경로.
+   */
+  function chooseSelected(results, bestId, manualId) {
+    if (manualId && results.some((r) => r.ok && r.route.id === manualId)) return manualId;
+    return bestId || null;
+  }
+
+  /**
+   * 지도에 그릴 선: GPS 위치가 경로 선에서 onPathM(기본 30m) 안이면 가장 가까운 점부터 실선,
+   * 멀면 경로 전체를 실선으로 그리고 "현재 위치 → 첫 지점"을 점선으로.
+   * path: [[lat, lon], ...], pos: {lat, lon} 또는 null
+   * @returns {{ solid: [[lat, lon]...], dashed: [[lat, lon],[lat, lon]] | null }}
+   */
+  function pathFromPosition(path, pos, onPathM) {
+    const pts = (path || []).filter((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]));
+    if (!pos || pts.length < 2) return { solid: pts, dashed: null };
+    const lim = onPathM || 30;
+    let best = null;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = localXY(pts[i][0], pts[i][1], pos.lat, pos.lon);
+      const b = localXY(pts[i + 1][0], pts[i + 1][1], pos.lat, pos.lon);
+      const dx = b.x - a.x, dy = b.y - a.y;
+      const len2 = dx * dx + dy * dy;
+      const u = len2 > 0 ? Math.max(0, Math.min(1, -(a.x * dx + a.y * dy) / len2)) : 0;
+      const d = Math.hypot(a.x + u * dx, a.y + u * dy);
+      if (!best || d < best.d) best = { i, u, d };
+    }
+    if (best.d > lim) return { solid: pts, dashed: [[pos.lat, pos.lon], pts[0]] };
+    const p0 = pts[best.i], p1 = pts[best.i + 1];
+    const proj = [p0[0] + (p1[0] - p0[0]) * best.u, p0[1] + (p1[1] - p0[1]) * best.u];
+    return { solid: [proj].concat(pts.slice(best.i + 1)), dashed: null };
+  }
+
   const api = {
     LIVE_HORIZON_SEC,
     mod, kstSecondsOfDay, hourOf, formatClock, formatHM, formatDuration,
@@ -1125,6 +1195,7 @@
     orderSentence, compareOrders, orderCompareSentence, signalIdsToPoll,
     kstDateString, countForDate, addCallCount, canCallApi, pruneSamples, isStationary,
     speedGuidance, stabilizeGuidance, localXY, updateCrossingTrack,
+    routeMinutes, routeSummary, cardOrder, chooseSelected, pathFromPosition,
   };
 
   if (typeof module !== "undefined" && module.exports) module.exports = api;
