@@ -411,6 +411,8 @@
   function chainFromTrack(track, nowMs, nowSod, ctx) {
     const c = ctx || {};
     if (track && c.liveOnly) return liveOnlyChain(track, nowMs, nowSod, c);
+    // 기준점을 아직 못 잡았어도(주기·초록 힌트 부족) 방금 받은 실시간 값은 "실시간"으로 보여 줌
+    if (track && !track.anchor) return liveOnlyChain(track, nowMs, nowSod, c);
     if (!track || !track.anchor) return null;
     const a = track.anchor;
     const confirmedSod = msToSod(a.lastConfirmedAt, nowMs, nowSod);

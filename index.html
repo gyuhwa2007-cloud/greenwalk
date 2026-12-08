@@ -11,13 +11,68 @@
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
+  <!-- ⓪ 첫 화면: 로고 + 출발하기 (실시간 호출 없음, 지도 없음) -->
+  <section id="screen-cover" class="screen cover">
+    <button id="btn-cover-settings" class="fab cover-gear" aria-label="설정">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#4E5968" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="6.5"/>
+          <path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>
+        </svg>
+    </button>
+    <div class="cover-center">
+      <svg class="logo" viewBox="0 0 96 96" width="112" height="112" aria-hidden="true">
+        <circle cx="48" cy="48" r="46" fill="#00A84F"/>
+        <g fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="40" cy="24" r="5" fill="#fff" stroke="none"/>
+          <path d="M39 33l-5 16 8 7 3 14M34 49l-4 9-7 8M39 33l7 8h8M39 33l-9 5-4 8"/>
+        </g>
+        <rect x="62" y="44" width="14" height="27" rx="5" fill="none" stroke="#fff" stroke-width="3.5"/>
+        <circle cx="69" cy="52" r="3" fill="#fff"/><circle cx="69" cy="63" r="3" fill="#fff"/>
+        <path d="M69 71v9" stroke="#fff" stroke-width="3.5" stroke-linecap="round"/>
+      </svg>
+      <h1 class="cover-title">GreenWalk</h1>
+      <p class="cover-sub">신호까지 계산하는 교회 가는 길</p>
+    </div>
+    <div class="cover-bottom">
+      <div class="cover-route">
+        <div>출발: <span id="cover-from">집</span></div>
+        <div>도착: <span id="cover-to">강서성결교회</span></div>
+      </div>
+      <div id="cover-need" class="cover-need" hidden>
+        <span id="cover-need-text">설정에서 집 위치를 먼저 저장해 주세요</span>
+        <button id="btn-cover-goto" class="link-btn">설정</button>
+      </div>
+      <button id="btn-depart" class="btn depart">출발하기</button>
+    </div>
+  </section>
+
+  <!-- 출발하기 → 실시간 신호 확인 중 (최대 8초) -->
+  <section id="screen-loading" class="screen cover" hidden>
+    <div class="cover-center">
+      <svg class="logo" viewBox="0 0 96 96" width="88" height="88" aria-hidden="true">
+        <circle cx="48" cy="48" r="46" fill="#00A84F"/>
+        <g fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="40" cy="24" r="5" fill="#fff" stroke="none"/>
+          <path d="M39 33l-5 16 8 7 3 14M34 49l-4 9-7 8M39 33l7 8h8M39 33l-9 5-4 8"/>
+        </g>
+        <rect x="62" y="44" width="14" height="27" rx="5" fill="none" stroke="#fff" stroke-width="3.5"/>
+        <circle cx="69" cy="52" r="3" fill="#fff"/><circle cx="69" cy="63" r="3" fill="#fff"/>
+        <path d="M69 71v9" stroke="#fff" stroke-width="3.5" stroke-linecap="round"/>
+      </svg>
+      <p class="loading-text">실시간 신호 확인 중…</p>
+      <div class="progress" role="progressbar" aria-label="실시간 신호 확인 중"><i></i></div>
+    </div>
+  </section>
+
   <!-- ① 메인: 지도 전체 화면 + 아래 경로 카드 -->
-  <section id="screen-main" class="screen main-screen">
+  <section id="screen-main" class="screen main-screen" hidden>
     <div id="map" class="map" role="img" aria-label="경로와 횡단보도 신호 지도"></div>
 
     <!-- 왼쪽 위: 실시간 여부 표시 하나 -->
     <div id="live-badge" class="live-badge"><i class="dot gray"></i><span>예상</span></div>
     <div id="quota-banner" class="quota-banner" hidden>실시간 한도 소진 · 예상값</div>
+    <div id="live-fail" class="map-note" hidden>실시간 연결 실패 · 신호표로 계산</div>
+    <div id="arrive-toast" class="arrive-toast" hidden></div>
 
     <!-- 오른쪽 동그란 버튼 (단색 아이콘) -->
     <div class="fab-col">
@@ -43,15 +98,21 @@
 
     <!-- 안내 모드: 위쪽 흰 카드 -->
     <div id="guide-panel" class="guide-panel" hidden>
+      <button id="btn-voice" class="voice-btn" aria-label="음성 안내 끄기" aria-pressed="true"></button>
       <div id="gp-text" class="gp-text"></div>
       <div id="gp-signal" class="gp-signal"></div>
       <div id="gp-sub" class="gp-sub"></div>
+      <div id="gp-awake" class="gp-awake" hidden>화면을 켜 두세요</div>
     </div>
 
     <!-- 아래: 경로 카드(옆으로 넘김) + 버튼 줄 -->
     <div id="sheet" class="sheet">
       <div id="global-msg" class="notice error" hidden></div>
       <div id="sheet-msg" class="notice" hidden></div>
+      <div class="sheet-top">
+        <span id="sheet-info" class="sheet-info"></span>
+        <button id="btn-recalc" class="mini-btn">다시 계산</button>
+      </div>
       <div id="cards" class="cards" role="listbox" aria-label="경로"></div>
       <div class="btn-row">
         <button id="btn-route-view" class="btn ghost">경로 보기</button>
@@ -73,7 +134,7 @@
     </header>
     <main>
       <div id="settings-welcome" class="notice warn" hidden>
-        처음 한 번만: <b>비밀 코드</b>와 <b>평소 속도</b>를 넣어 주세요.
+        처음 한 번만: <b>비밀 코드</b>, <b>집 위치</b>, <b>평소 속도</b>를 넣어 주세요.
       </div>
 
       <!-- 비밀 코드 -->
@@ -86,6 +147,39 @@
         <div id="code-msg" class="notice" hidden></div>
         <div class="usage-row">오늘 호출 수: <b id="usage-count">0 / 1000</b></div>
         <p class="muted small">이 휴대폰에서 T-Data 를 부른 횟수예요(교차로 1곳 = 1회). 900회를 넘게 되면 그날은 예상값만 써요.</p>
+      </div>
+
+      <!-- 집 위치 (휴대폰에만 저장, 서버로 보내지 않음) -->
+      <div class="card">
+        <h2>집 위치</h2>
+        <p class="muted">이 휴대폰에만 좌표로 저장돼요. 서버로 보내지 않고, 주소 글자는 저장하지 않아요.</p>
+        <div class="usage-row">집: <b id="home-status">저장 안 됨</b></div>
+        <button id="btn-home-map" class="btn secondary">지도에서 고르기</button>
+        <button id="btn-home-gps" class="btn secondary">현재 위치로 저장</button>
+        <div class="addr-row">
+          <input id="home-addr" type="text" autocomplete="off" placeholder="주소 (예: 화곡동 ○○아파트)" />
+          <button id="btn-home-addr" class="btn secondary">주소로 찾기</button>
+        </div>
+        <div id="home-pick" class="home-pick" hidden>
+          <div class="home-map-wrap">
+            <div id="home-map" class="home-map"></div>
+            <div class="crosshair" aria-hidden="true"></div>
+          </div>
+          <p id="home-pick-q" class="muted small">지도를 길게 누르거나, 가운데 십자에 맞추고 저장하세요</p>
+          <button id="btn-home-here" class="btn primary">여기로 저장</button>
+          <button id="btn-home-cancel" class="btn secondary">취소</button>
+        </div>
+        <div id="home-msg" class="notice" hidden></div>
+        <button id="btn-home-clear" class="btn danger">집 위치 지우기</button>
+      </div>
+
+      <!-- 걸은 길 기록 (휴대폰에만) -->
+      <div class="card">
+        <h2>걸은 길 기록</h2>
+        <label class="switch-row"><input id="rec-on" type="checkbox" /> <span>걸은 길 기록하기</span></label>
+        <p class="muted small">켜 두면 5초마다 GPS 위치(정확도 30m 이내)를 이 휴대폰에만 저장해, 집 → 강서로 길을 지도에 그려요.</p>
+        <div class="usage-row">기록: <b id="rec-count">0개 지점</b></div>
+        <button id="btn-rec-clear" class="btn danger">기록 지우기</button>
       </div>
 
       <!-- 속도 2개 -->
@@ -171,6 +265,7 @@
           <li>왼쪽 위 표시: 실시간 = 20초 안에 받은 신호, 이어서 = 마지막 실시간 값으로 계산, 예상 = 신호표.</li>
           <li>“집 출발 기준”: GPS 가 없거나 경로에서 1.5km 넘게 떨어져 있어 설정한 거리로 계산했어요.</li>
           <li>“정보 없음 포함”: 신호 정보가 없는 횡단보도가 있어 도착 시각은 평균 대기로 어림(약)했고, 비교는 최악 대기로 했어요.</li>
+          <li>첫 화면에서 출발하기를 누를 때 한 번만 실시간 신호를 받아 계산해요. 다시 계산을 누르면 한 번 더 받아요.</li>
           <li>안내시작을 누르면 다음 횡단보도에 맞춰 빨리 / 천천히 / 그대로를 알려 드려요. 뛰라는 안내는 하지 않아요.</li>
         </ul>
       </div>

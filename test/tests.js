@@ -453,7 +453,7 @@
         !C.isActuatedDir(R, 915, "SW") && m915.stateAt(H8).source === "table" && m915.stateAt(H8).reliable, J(m915.stateAt(H8)));
       const r915 = CR(C.resolveRoutes(CFG).find((x) => x.id === "C"), R, 1.25, H8,
         { marginSec: 5, modelFor: (id, dir) => C.makeSignalModel(R, id, dir, { dow: "mon" }) });
-      check("915 예측 사용: 경로 C 의 ⑤ 교회 앞이 '신호 정보 없음'이 아님 (평일 08:00 출발)",
+      check("915 예측 사용: 경로 C 의 ⑤ 교회 북쪽이 '신호 정보 없음'이 아님 (평일 08:00 출발)",
         r915.ok && r915.steps.filter((x) => x.type === "crosswalk")[1].source === "table" && !r915.unreliable, J(r915.steps && r915.steps.map((x) => x.source)));
       check("실제 신호표: actuated 전부 false (1091 WT 포함)",
         R.crosswalks.every((c) => Object.values(c.directions).every((d) => d.actuated === false)));
@@ -505,7 +505,7 @@
     {
       const mk = (id, name, totalSec, arriveSod, extra) => Object.assign({ ok: true, route: { id, name },
         totalSec, arriveSod, compareSod: arriveSod, totalWait: 72, unreliable: false,
-        steps: [{ type: "walk" }, { type: "crosswalk", short: "④ 서쪽 옆길" }, { type: "walk" }, { type: "crosswalk", short: "⑤ 교회 앞" }] }, extra || {});
+        steps: [{ type: "walk" }, { type: "crosswalk", short: "④ 서쪽 옆길" }, { type: "walk" }, { type: "crosswalk", short: "⑤ 교회 북쪽" }] }, extra || {});
       const rA = mk("A", "경로 A", 18 * 60, H7 + 18 * 60);
       const rB2 = mk("B-2", "경로 B-2", 17 * 60 + 10, H7 + 1030);
       const rC = mk("C", "경로 C", 16 * 60 - 20, H7 + 940, { unreliable: true, compareSod: H7 + 1000 });
@@ -516,11 +516,11 @@
       check("카드: 큰 글씨 걸리는 시간·도착 시각·횡단보도 수·신호 대기", sumB.minutesText === "17분" && sumB.arriveText === "07:18 도착" &&
         sumB.crosswalks === 2 && sumB.waitText === "신호 대기 1분 12초" && !sumB.noinfo, J(sumB));
       check("카드: 신호 정보 없는 횡단보도가 있으면 태그 + 도착 '약'", sumC.noinfo && sumC.arriveText === "약 07:16 도착");
-      check("카드 한 줄: '07:18 도착 · 횡단보도 2 · 대기 1분 12초'", sumB.metaText === "07:18 도착 · 횡단보도 2 · 대기 1분 12초" &&
+      check("카드 한 줄: '07:18 도착 · 신호 횡단보도 2 · 대기 1분 12초'", sumB.metaText === "07:18 도착 · 신호 횡단보도 2 · 대기 1분 12초" &&
         sumC.metaText.startsWith("약 07:16 도착 · "), sumB.metaText);
       const textOf = (o) => Object.values(o).filter((v) => typeof v === "string").join(" ");
       check("글 설명 없음: 카드·말풍선에 경로 설명(→, 순서, 횡단보도 이름)이 없음",
-        [sumC, sumB].every((o) => !/→|순서|건너세요|옆길|교회 앞|강서로/.test(textOf(o))), textOf(sumC) + " / " + textOf(sumB));
+        [sumC, sumB].every((o) => !/→|순서|건너세요|옆길|교회 북쪽|강서로/.test(textOf(o))), textOf(sumC) + " / " + textOf(sumB));
       const order = C.cardOrder([rA, rB2, rC, rBad, rInv], "B-2");
       check("카드 순서: 추천(B-2)이 맨 앞, 나머지는 빠른 순, 계산 실패는 뒤, 쓸 수 없는 경로는 뺌",
         order.map((r) => r.route.id).join(",") === "B-2,C,A,B-1", order.map((r) => r.route.id).join(","));
@@ -613,6 +613,101 @@
           /\.rcard \{[\s\S]*?border-radius: 16px/.test(css) && /\.btn-row \.btn \{[^}]*border-radius: 12px/.test(css) &&
           /\.bub \{[\s\S]*?border-radius: 8px/.test(css) && css.includes("0 2px 8px rgba(0, 0, 0, .12)"));
       }
+    }
+
+    // ════════════════ 출발하기 · 추천 · 집 위치 · 걸은 길 · 음성 · 도착 (v2 화면 흐름) ════════════════
+    {
+      const seg = (d1, d2) => ({ segments: [{ type: "walk", distance_m: d1 }, { type: "crosswalk", length_m: 20 }, { type: "walk", distance_m: d2 }] });
+      const R = (id, cmp, unreliable, d1) => ({ ok: true, route: Object.assign({ id, name: "경로 " + id }, seg(d1 || 500, 100)),
+        arriveSod: cmp - (unreliable ? 30 : 0), compareSod: cmp, unreliable: !!unreliable, steps: [] });
+      check("걷는 거리: 걷기 + 횡단보도 길이", C.routeDistanceM(seg(500, 100)) === 620);
+      let d = C.pickDeparture([R("A", H7 + 900), R("B", H7 + 880), R("C", H7 + 950), { ok: false, route: { id: "X" } }]);
+      check("출발하기 추천: 비교 시각이 가장 빠른 경로 (붙잡아 두기 없음)", d.best.route.id === "B" && !d.allNoinfo, d.best && d.best.route.id);
+      d = C.pickDeparture([R("A", H7 + 900, true), R("B", H7 + 900, false, 700)]);
+      check("출발하기 추천: 같으면 신호 정보가 다 있는 경로 먼저", d.best.route.id === "B");
+      d = C.pickDeparture([R("A", H7 + 900, false, 700), R("B", H7 + 900, false, 520)]);
+      check("출발하기 추천: 같고 둘 다 정보 있으면 걷는 거리가 짧은 경로", d.best.route.id === "B");
+      d = C.pickDeparture([R("A", H7 + 800, true, 700), R("B", H7 + 900, true, 450), R("C", H7 + 850, true, 600)]);
+      check("출발하기 추천: 모두 '정보 없음 포함'이면 allNoinfo + 걷는 거리가 가장 짧은 경로", d.allNoinfo && d.best.route.id === "B");
+      check("출발하기 추천: 쓸 수 있는 경로 없음 → null", C.pickDeparture([]).best === null);
+      // 실제 config 경로로: 결과의 추천 = sortResults 맨 앞(비교 시각 최소)
+      const rts = C.resolveRoutes(CFG);
+      const fixed = v3(Object.fromEntries([...new Set(Object.values(CFG.crosswalks).map((c) => c.crosswalk_id))].map((id) =>
+        [id, Object.fromEntries(Object.values(CFG.crosswalks).filter((c) => c.crosswalk_id === id).map((c, i) => [c.direction, { all: P(120, 30, (id * 7 + i * 31) % 120) }]))])));
+      const res = rts.map((rt) => CR(rt, fixed, 1.25, H8, { marginSec: 5 }));
+      const pd = C.pickDeparture(res);
+      check("추천 = 비교 시각 가장 빠른 경로 (실제 경로 6개)", pd.best && res.filter((r) => r.ok).every((r) => C.compareSodOf(r) >= C.compareSodOf(pd.best) - 1),
+        res.map((r) => r.route.id + ":" + Math.round(C.compareSodOf(r))).join(" "));
+
+      // 집 위치 (좌표만)
+      check("집 위치: 좌표만 남김 (소수 6자리, 주소 등 다른 값 버림)",
+        J(C.cleanHome({ lat: "37.55621349", lon: 126.8418771, address: "x" })) === J({ lat: 37.556213, lon: 126.841877 }));
+      check("집 위치: 잘못된 값·국외 좌표 → null", C.cleanHome(null) === null && C.cleanHome({ lat: "a", lon: 1 }) === null &&
+        C.cleanHome({ lat: 0, lon: 0 }) === null);
+      const path = [[37.5495, 126.8362], [37.5470, 126.8364]];
+      const home = { lat: 37.5600, lon: 126.8450 };
+      const o1 = C.dashOrigin(home, { lat: 37.5500, lon: 126.8365 }, path, 1500);
+      const o2 = C.dashOrigin(home, { lat: 37.5800, lon: 126.8365 }, path, 1500);
+      check("점선 시작: GPS 가 1.5km 안이면 GPS, 아니면 집, 둘 다 없으면 없음",
+        o1.from === "gps" && o2.from === "home" && o2.lat === home.lat && C.dashOrigin(null, null, path, 1500) === null);
+
+      // 걸은 길 기록
+      let rec = [];
+      rec = C.addRecordPoint(rec, { lat: 37.55, lon: 126.84, acc: 10, t: 1000 });
+      rec = C.addRecordPoint(rec, { lat: 37.551, lon: 126.84, acc: 10, t: 3000 });   // 5초 안 → 버림
+      rec = C.addRecordPoint(rec, { lat: 37.552, lon: 126.84, acc: 45, t: 9000 });   // 정확도 30m 넘음 → 버림
+      rec = C.addRecordPoint(rec, { lat: 37.553, lon: 126.84, acc: 25, t: 9000 });
+      check("걸은 길 기록: 5초마다, 정확도 30m 이내만", rec.length === 2 && rec[1][0] === 37.553 && rec[1][2] === 9000, J(rec));
+      const walk = [[37.552, 126.837, 0], [37.551, 126.8365, 5000], [37.54952, 126.83621, 10000], [37.548, 126.8362, 15000]];
+      const part = C.recordToRoute(walk, path[0], 30);
+      check("걸은 길 기록: 집 → 강서로(경로 첫 지점 30m 안) 부분만 그림", part.length === 3 && part[2][0] === 37.54952, J(part));
+
+      // 도착
+      check("도착: 교회 30m 안이면 도착, 밖이면 아님", C.isArrived({ lat: CFG.church.lat + 0.0002, lon: CFG.church.lon }, CFG.church, 30) &&
+        !C.isArrived({ lat: CFG.church.lat + 0.0004, lon: CFG.church.lon }, CFG.church, 30) && CFG.ARRIVE_RADIUS_M === 30);
+
+      // 음성
+      const kinds = ["keep", "faster", "slower", "wait", "noinfo", "far", "done", "unknown", "nogps"];
+      const texts = kinds.map((k) => C.voiceText({ kind: k, waitSec: 38 }));
+      check("음성: 조금 빨리 걸으세요 / 천천히 가세요 / 그대로 가세요 / 신호 대기, 약 40초",
+        texts[0] === "그대로 가세요" && texts[1] === "조금 빨리 걸으세요" && texts[2] === "천천히 가세요" && texts[3] === "신호 대기, 약 40초", J(texts));
+      check("음성: '뛰'라는 말 없음", texts.every((t) => !t || !/뛰/.test(t)));
+      const c1 = C.voiceCue(null, { kind: "faster" });
+      check("음성: 안내가 바뀔 때만 (같은 안내는 되풀이 안 함), 빨리 = 진동 두 번",
+        c1.text === "조금 빨리 걸으세요" && c1.vibrate.length === 3 && C.voiceCue("faster", { kind: "faster" }) === null &&
+        C.voiceCue("faster", { kind: "keep" }).vibrate.length === 1 && C.voiceCue("keep", { kind: "far" }).text === null);
+
+      // 실시간: 기준점이 없어도 방금 받은 값은 "실시간"
+      const tr = C.updateTrack(null, { t: 1000000, state: "green", remaining: 12 }, null, {});
+      const ch = C.chainFromTrack(tr, 1002000, H8, { freshSec: 20, hint: null });
+      check("실시간: 주기 힌트가 없어 기준점을 못 잡아도 20초 안의 값은 실시간으로 씀 (버그 0)",
+        !tr.anchor && ch && ch.fresh && C.makeSignalModel(null, 1, "X", { chain: ch }).stateAt(H8).source === "live", J(ch));
+
+      // 이름 · 신호 없는 횡단보도
+      check("⑤ 이름: '⑤ 교회 북쪽 횡단보도' (915 SW)", CFG.crosswalks.church915.label === "⑤ 교회 북쪽 횡단보도" &&
+        CFG.crosswalks.church915.crosswalk_id === 915 && CFG.crosswalks.church915.direction === "SW", CFG.crosswalks.church915.label);
+      check("지도에 없는 횡단보도(남쪽 등)는 넣지 않음: 횡단보도 8개 그대로", Object.keys(CFG.crosswalks).length === 8);
+      check("신호 없는 횡단보도는 걷기 구간(대기 0초): config 의 crosswalk 는 모두 신호 교차로",
+        rts.every((rt) => rt.segments.filter((x) => x.type === "crosswalk").every((x) => Number.isFinite(Number(x.crosswalkId || x.crosswalk_id)))));
+    }
+    if (sources && sources.app && sources.index) {
+      const a = sources.app, h = sources.index;
+      check("화면 흐름: 첫 화면(로고·GreenWalk·출발하기·톱니) → 실시간 확인 중 → 지도, 다시 계산 버튼",
+        /id="screen-cover"/.test(h) && /id="btn-depart"[^>]*>출발하기</.test(h) && /id="btn-cover-settings"/.test(h) &&
+        /id="screen-loading"[\s\S]*실시간 신호 확인 중/.test(h) && /id="btn-recalc"[^>]*>다시 계산</.test(h) &&
+        /<section id="screen-main"[^>]*hidden/.test(h));
+      check("자동 호출은 안내 모드에서만, 앱을 열 때·화면이 다시 켜질 때 전부 부르기(bootstrap) 없음",
+        /if \(S\.phase !== "guide"\) return;/.test(a) && !/bootstrap/.test(a));
+      check("요청에 집 위치·걸은 길을 넣는 코드 없음: /api/signal 은 ids 와 비밀 코드 헤더만",
+        /fetch\(`\$\{CFG\.signalApiUrl\}\?ids=\$\{ids\.join\(","\)\}`, \{\s*headers: \{ "X-Access-Code": code \}/.test(a) &&
+        !/fetch\([^)]*(loadHome|loadRecord|walkRecord|greenwalk\.home)/.test(a));
+      check("주소로 찾기: Nominatim 주소 검색 1곳만 (나라 kr)",
+        a.includes('"https://nominatim.openstreetmap.org/search?format=json&countrycodes=kr&limit=1&q="') &&
+        (a.match(/nominatim/g) || []).length === 1);
+      check("음성: ko-KR, 진동, Wake Lock(안 되면 '화면을 켜 두세요')",
+        /u\.lang = "ko-KR"/.test(a) && /navigator\.vibrate/.test(a) && /navigator\.wakeLock\.request\("screen"\)/.test(a) &&
+        />화면을 켜 두세요</.test(h));
+      check("말풍선이 도착 핀을 피함", /obstacles = \[\{ left: ch\.x - PIN_ANCHOR\[0\]/.test(a));
     }
     // ── 이모티콘 금지: 모든 파일 ──
     if (sources && sources.files && Object.values(sources.files).every((x) => typeof x === "string")) {

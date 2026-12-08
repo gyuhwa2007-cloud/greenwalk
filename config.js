@@ -27,7 +27,7 @@ const GEO = {
   LON_4E: 126.83653,      // ④ 동쪽 옆길 횡단보도 경도 (남-북으로 건넘)
   LAT_4SIDE: 37.54796,    // ④ 옆길 횡단보도 가운데 위도
   SIDE_HALF: 0.0001,      // 옆길 횡단보도 반 길이 (위도 0.0001 ≈ 11 m → 전체 약 22 m)
-  LAT_5: 37.54597,        // ⑤ 교회 앞 횡단보도 위도 (서쪽-동쪽)
+  LAT_5: 37.54597,        // ⑤ 교회 북쪽 횡단보도 위도 (서쪽-동쪽)
   LAT_1: 37.55244,        // ① 명덕고교입구 남쪽 횡단보도 위도 (서쪽-동쪽)
   LAT_2: 37.55080,        // ② 내발산초교앞 횡단보도 위도 (서쪽-동쪽)
 };
@@ -76,7 +76,9 @@ window.GREENWALK_CONFIG = {
   DISTANCES_ARE_EXAMPLES: false,
 
   // 교회 좌표 (지도 표시, 마지막 구간 GPS 거리 계산용) — 위 CHURCH 에서 고치세요
-  church: { label: "교회", lat: CHURCH.lat, lon: CHURCH.lon },
+  church: { label: "강서성결교회", lat: CHURCH.lat, lon: CHURCH.lon },
+  ARRIVE_RADIUS_M: 30,           // 교회에서 이 거리 안에 들어오면 안내를 끝냄(도착)
+  DEPART_TIMEOUT_MS: 8000,       // "출발하기" 실시간 확인을 기다리는 최대 시간
 
   crosswalks: {
     daiso: {
@@ -128,8 +130,10 @@ window.GREENWALK_CONFIG = {
       lat: GEO.LAT_2, lon: LON_MID,
       ends: [[GEO.LAT_2, GEO.LON_W], [GEO.LAT_2, GEO.LON_E]],
     },
+    // ⑤ 교회 북쪽 횡단보도 (915). SW 가 북쪽 횡단보도인지는 추정 — 현장 확인 필요.
+    //   남쪽 횡단보도·지도에 없는 횡단보도는 넣지 않음 (돌아가는 길이라 경로만 길어짐)
     church915: {
-      label: "⑤ 교회 앞 횡단보도", short: "⑤ 교회 앞",
+      label: "⑤ 교회 북쪽 횡단보도", short: "⑤ 교회 북쪽",
       crosswalk_id: 915, direction: "SW", axis: "ew", labelSide: "w",
       length_m: 25,                                                        // 직접 입력
       lat: GEO.LAT_5, lon: LON_MID,
@@ -186,7 +190,7 @@ window.GREENWALK_CONFIG = {
       segments: [
         { type: "walk", label: "출발 → ④ 서쪽 옆길", distance_m: 751 },         // 직접 입력
         { type: "crosswalk", ref: "sideWest" },
-        { type: "walk", label: "④ 서쪽 옆길 → ⑤ 교회 앞", distance_m: 230 },    // 직접 입력
+        { type: "walk", label: "④ 서쪽 옆길 → ⑤ 교회 북쪽", distance_m: 230 },    // 직접 입력
         { type: "crosswalk", ref: "church915" },
         { type: "walk", label: "⑤ → 교회", distance_m: 60 },                    // 직접 입력
       ],

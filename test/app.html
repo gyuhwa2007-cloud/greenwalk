@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <title>GreenWalk 화면 흐름 테스트</title>
+  <style>
+    body { font-family: sans-serif; margin: 0; display: flex; gap: 16px; }
+    #frame { width: 390px; height: 844px; border: 0; flex: none; }
+    #side { padding: 12px; font-size: 14px; }
+    .pass { color: #0b6b35; } .fail { color: #b3261e; font-weight: bold; }
+  </style>
+</head>
+<body>
+  <!--
+    실제 index.html 을 iframe 에 띄우고 /api/signal · GPS · 음성 · 진동 · Nominatim 을 가짜로 바꿔서
+    첫 화면 → 출발하기 → 다시 계산 → 안내시작 → 도착 흐름과 호출 수 · 개인정보(집 좌표·걸은 길)를 검사합니다.
+    웹 서버로 열어야 합니다 (예: python -m http.server 후 http://127.0.0.1:8000/test/app.html). 약 40초 걸려요.
+    실제 T-Data 는 부르지 않고, 이 브라우저의 greenwalk.* 저장값은 끝나면 되돌려 놓습니다.
+    ?stop=cover|depart|guide 를 붙이면 그 단계에서 멈춤 (화면 캡처용)
+  -->
+  <iframe id="frame" title="GreenWalk"></iframe>
+  <div id="side"><h2 id="result">실행 중…</h2><ul id="out"></ul></div>
+  <script>
+  (async function () {
+    "use strict";
+    const out = document.getElementById("out");
+    let pass = 0, fail = 0;
+    function check(name, cond, detail) {
+      const li = document.createElement("li");
+      li.className = cond ? "pass" : "fail";
+      li.textContent = (cond ? "PASS " : "FAIL ") + name + (cond ? "" : "  → " + (detail === undefined ? "" : detail));
+      out.appendChild(li);
+      cond ? pass++ : fail++;
+    }
+    const stop = new URLSearchParams(location.search).get("stop");
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    async function until(fn, ms) {
+      const end = Date.now() + ms;
+      while (Date.now() < end) { try { if (fn()) return true; } catch (e) { /* 아직 */ } await sleep(100); }
+      return false;
+    }
+
+    // ── 테스트용 값 (실제 집이 아님) ──
+    const HOME = { lat: 37.556213, lon: 126.841877 };
+    const RECORD = [[37.556101, 126.841702, 1], [37.554402, 126.840303, 6000], [37.552203, 126.838604, 12000]];
+    const SECRET_STRINGS = ["37.5562", "126.8418", "37.5561", "126.8417", "37.5544", "126.8403", "37.5522", "126.8386"];
+
+    // ── 이 브라우저의 저장값 백업 (끝나면 되돌림) ──
+    const backup = {};
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k.startsWith("greenwalk.")) backup[k] = localStorage.getItem(k);
+    }
+    for (const k of Object.keys(backup)) localStorage.removeItem(k);
+    localStorage.setItem("greenwalk.accessCode", "test-code-1234");
+    localStorage.setItem("greenwalk.speeds", JSON.stringify({ normal: { mps: 4.5 / 3.6, source: "manual" }, fast: { mps: 5.6 / 3.6, source: "manual" } }));
+    localStorage.setItem("greenwalk.home", JSON.stringify(HOME));
+    localStorage.setItem("greenwalk.recordOn", "1");
+    localStorage.setItem("greenwalk.walkRecord", JSON.stringify(RECORD));
+
+    // ── 가짜 서버·GPS·음성 (index.html 의 다른 스크립트보다 먼저 실행) ──
+    const MOCK = `<script>
+      window.__T = { reqs: [], spoken: [], vibes: [], apiMode: "ok" };
+      (function () {
+        const realFetch = window.fetch.bind(window);
+        const json = (obj, status) => new Response(JSON.stringify(obj), { status: status || 200, headers: { "Content-Type": "application/json" } });
+        window.fetch = function (url, init) {
+          const u = String(url && url.url ? url.url : url);
+          const h = init && init.headers ? JSON.stringify(init.headers) : "";
+          const b = init && init.body ? String(init.body) : "";
+          if (u.includes("/api/") || u.includes("nominatim")) __T.reqs.push({ url: u, headers: h, body: b, t: Date.now() });
+          if (u.includes("/api/signal")) {
+            const ids = new URL(u, document.baseURI).searchParams.get("ids").split(",").map(Number);
+            if (__T.apiMode === "fail") return Promise.resolve(json({ error: "upstream" }, 502));
+            const now = Date.now();
+            const peds = {};
+            ["N", "E", "S", "W", "NE", "NW", "SE", "SW"].forEach((d, i) => {
+              peds[d] = i % 2 ? { state: "red", remainingSec: 30 + i } : { state: "green", remainingSec: 18 + i };
+            });
+            return Promise.resolve(json({ serverNow: now, signals: ids.map((id) =>
+              __T.apiMode === "errors" ? { id, error: "unavailable" } : { id, observedAt: now, peds }) }));
+          }
+          if (u.includes("nominatim")) return Promise.resolve(json([{ lat: "37.5509", lon: "126.8421" }]));
+          return realFetch(url, init);
+        };
+        const geo = { cbs: [], pos: { lat: ${HOME.lat}, lon: ${HOME.lon}, acc: 10 } };
+        const mk = () => ({ coords: { latitude: geo.pos.lat, longitude: geo.pos.lon, accuracy: geo.pos.acc }, timestamp: Date.now() });
+        const emit = () => geo.cbs.forEach((cb) => cb(mk()));
+        Object.defineProperty(navigator, "geolocation", { configurable: true, value: {
+          watchPosition(ok) { geo.cbs.push(ok); setTimeout(() => ok(mk()), 20); return geo.cbs.length; },
+          clearWatch() {}, getCurrentPosition(ok) { setTimeout(() => ok(mk()), 20); } } });
+        setInterval(emit, 1000);
+        __T.setPos = (lat, lon, acc) => { geo.pos = { lat, lon, acc: acc || 8 }; emit(); };
+        Object.defineProperty(window, "speechSynthesis", { configurable: true,
+          value: { speak(u) { __T.spoken.push(u.text); }, cancel() {} } });
+        window.SpeechSynthesisUtterance = function (t) { this.text = t; };
+        Object.defineProperty(navigator, "vibrate", { configurable: true, value: (p) => { __T.vibes.push(p); return true; } });
+      })();
+    <\/script>`;
+
+    try {
+      const res = await fetch("../index.html", { cache: "no-store" });
+      let html = await res.text();
+      html = html.replace("<head>", '<head><base href="' + new URL("../", location.href).href + '">' + MOCK);
+      const frame = document.getElementById("frame");
+      frame.srcdoc = html;
+      await new Promise((r) => frame.addEventListener("load", r, { once: true }));
+      const F = frame.contentWindow, D = frame.contentDocument;
+      const $ = (id) => D.getElementById(id);
+      const T = F.__T;
+      const api = () => T.reqs.filter((r) => r.url.includes("/api/signal"));
+      const idsOf = (r) => new URL(r.url, location.href).searchParams.get("ids").split(",").map(Number);
+
+      // ════ 1. 첫 화면: 실시간 호출 0회 ════
+      await sleep(2500);
+      check("첫 화면: 앱을 열면 첫 화면(로고·출발하기)만, 지도 화면은 숨김", !$("screen-cover").hidden && $("screen-main").hidden &&
+        $("screen-loading").hidden && /GreenWalk/.test($("screen-cover").textContent) && /신호까지 계산하는 교회 가는 길/.test($("screen-cover").textContent));
+      check("첫 화면: 실시간 호출 0회 (앱을 열 때 부르지 않음)", api().length === 0, api().length);
+      check("첫 화면: '출발: 집 (저장됨)' / '도착: 강서성결교회', 출발하기 누를 수 있음",
+        $("cover-from").textContent === "집 (저장됨)" && $("cover-to").textContent === "강서성결교회" && !$("btn-depart").disabled);
+      check("첫 화면: 이모티콘 없는 SVG 로고(초록 원)", !!$("screen-cover").querySelector("svg.logo circle[fill='#00A84F']"));
+      // 집 위치가 없으면 출발하기를 막고 설정으로 안내
+      F.localStorage.removeItem("greenwalk.home");
+      $("btn-cover-settings").click(); $("btn-back").click();
+      check("첫 화면: 집 위치가 없으면 출발하기 꺼짐 + '설정에서 집 위치를 먼저 저장해 주세요' + 설정 링크",
+        $("btn-depart").disabled && !$("cover-need").hidden && /설정에서 집 위치를 먼저 저장해 주세요/.test($("cover-need").textContent) &&
+        !!$("btn-cover-goto") && $("cover-from").textContent === "집");
+      F.localStorage.setItem("greenwalk.home", JSON.stringify(HOME));
+      $("btn-cover-settings").click(); $("btn-back").click();
+      check("첫 화면: 집 저장 후 다시 켜짐, 실시간 호출은 여전히 0회", !$("btn-depart").disabled && api().length === 0);
+      if (stop === "cover") { window.__stageDone = true; return; }
+
+      // ════ 2. 출발하기: 제자리여도 5곳 1회 → "실시간" ════
+      $("btn-depart").click();
+      check("출발하기: 실시간 신호 확인 중 화면(로고 + 문구 + 진행 표시)", !$("screen-loading").hidden &&
+        /실시간 신호 확인 중/.test($("screen-loading").textContent) && !!$("screen-loading").querySelector(".progress"));
+      await until(() => !$("screen-main").hidden && D.querySelectorAll(".rcard").length > 0, 9000);
+      await sleep(1500);
+      check("출발하기: 지도·경로 카드가 보임", !$("screen-main").hidden && D.querySelectorAll(".rcard").length === 6,
+        D.querySelectorAll(".rcard").length);
+      check("출발하기: 제자리여도 실시간 호출 1회, 교차로 5곳", api().length === 1 && idsOf(api()[0]).join(",") === "915,1091,1179,3162,21179",
+        api().map((r) => r.url).join(" "));
+      const AS = F.GreenWalkApp.S;
+      check("출발하기: 받은 신호로 '실시간' 표시 (버그 0 재발 방지)", /실시간/.test($("live-badge").textContent),
+        $("live-badge").textContent + " api=" + AS.api.status + " " + AS.api.lastError + " sig=" + Object.keys(AS.sig).join(",") + " " + JSON.stringify(Object.values(AS.sig)[0] || null).slice(0, 300));
+      check("출발하기: 실패 알림 없음", $("live-fail").hidden);
+      const S = F.GreenWalkApp.S, C = F.GreenWalkCalc;
+      const ok = S.results.filter((r) => r.ok);
+      const first = D.querySelector(".rcard").dataset.route;
+      const bestR = ok.find((r) => r.route.id === first);
+      check("추천 = 비교 시각(최악 대기 기준)이 가장 빠른 경로", !!bestR && ok.every((r) => C.compareSodOf(r) >= C.compareSodOf(bestR) - 1),
+        ok.map((r) => r.route.id + ":" + Math.round(C.compareSodOf(r))).join(" "));
+      check("카드: '신호 횡단보도 N'", /신호 횡단보도 \d/.test(D.querySelector(".rcard .rc-meta").textContent));
+      check("지도: 집 아이콘 + 집(또는 GPS) → 경로 첫 지점 점선", !!D.querySelector(".home-icon svg") &&
+        Object.values(S.lines).some((l) => l.dash.getLatLngs().length === 2));
+      if (stop === "depart") { window.__stageDone = true; return; }
+
+      await sleep(12000);
+      check("경로 카드 화면: 12초 더 있어도 추가 호출 없음 (신호표·이어서 계산으로만 갱신)", api().length === 1, api().length);
+
+      // ════ 3. 다시 계산: 한 번 더 ════
+      $("btn-recalc").click();
+      await until(() => api().length === 2 && !$("btn-recalc").disabled, 9000);
+      check("다시 계산: 실시간 1회 더 (5곳)", api().length === 2 && idsOf(api()[1]).length === 5, api().length);
+
+      // ════ 4. 안내시작: 다음 교차로 하나만 ════
+      const selId = D.querySelector(".rcard.sel").dataset.route;
+      const route = F.GreenWalkApp.ROUTES.find((r) => r.id === selId);
+      T.setPos(route.path[1][0], route.path[1][1], 8);
+      await sleep(1200);
+      $("btn-guide-start").click();
+      // 방금 다시 계산으로 받았으므로 첫 확인은 10초 간격이 지난 뒤
+      await until(() => api().length >= 3, 14000);
+      await sleep(1500);
+      const g = api().slice(2);
+      check("안내 모드: 다음 횡단보도 교차로 하나만 부름", g.length >= 1 && g.every((r) => idsOf(r).length === 1),
+        g.map((r) => r.url).join(" "));
+      check("안내 모드: 음성 버튼(스피커 SVG), 기본 켬", !!$("btn-voice").querySelector("svg") && $("btn-voice").getAttribute("aria-pressed") === "true");
+      check("안내 모드: 큰 안내 문구가 보임", !$("guide-panel").hidden && $("gp-text").textContent.length > 0);
+      if (stop === "guide") { window.__stageDone = true; return; }
+
+      // ════ 5. 도착: 교회 30m 안 → 안내 종료, 첫 화면 ════
+      const ch = F.GREENWALK_CONFIG.church;
+      T.setPos(ch.lat + 0.0001, ch.lon, 8);
+      const shown = await until(() => !$("arrive-toast").hidden, 3000);
+      check("도착: '도착했어요 · ○분 ○초 걸림'", shown && /^도착했어요 · \d+분 \d+초 걸림$/.test($("arrive-toast").textContent), $("arrive-toast").textContent);
+      check("도착: 음성 '도착했어요'", T.spoken.includes("도착했어요"), T.spoken.join("|"));
+      await until(() => !$("screen-cover").hidden, 6000);
+      const nAfter = api().length;
+      check("도착: 첫 화면으로 돌아감", !$("screen-cover").hidden && $("screen-main").hidden);
+      await sleep(3000);
+      check("도착 뒤: 실시간 호출 멈춤", api().length === nAfter, api().length - nAfter);
+      check("음성: '뛰'라는 말 없음, 같은 말 연달아 되풀이 없음", T.spoken.every((t) => !/뛰/.test(t)) &&
+        T.spoken.every((t, i) => i === 0 || t !== T.spoken[i - 1]), T.spoken.join("|"));
+
+      // ════ 6. 실시간이 교차로마다 오류(200 + error)면 "예상" + 실패 알림 ════
+      T.apiMode = "errors";
+      F.GreenWalkApp.S.sig = {}; // 앞 단계에서 받은 실시간 기록을 비움 (앱을 새로 연 것처럼)
+      $("btn-depart").click();
+      await until(() => !$("screen-main").hidden, 9000);
+      await sleep(1500);
+      check("실시간 오류만 오면: '실시간 연결 실패 · 신호표로 계산' 알림 + '예상'", !$("live-fail").hidden &&
+        /실시간 연결 실패 · 신호표로 계산/.test($("live-fail").textContent) && !/실시간/.test($("live-badge").textContent),
+        $("live-badge").textContent);
+
+      // ════ 7. 설정: 주소로 찾기 (Nominatim 에는 주소 글자만) ════
+      $("btn-settings").click();
+      $("home-addr").value = "화곡동 테스트";
+      $("btn-home-addr").click();
+      await until(() => !$("home-pick").hidden, 4000);
+      check("주소로 찾기: 핀 + '이 위치가 맞나요?' 확인 뒤 저장, 주소 글자는 지움",
+        /이 위치가 맞나요/.test($("home-pick-q").textContent) && $("home-addr").value === "" && !!$("home-map").querySelector(".home-icon"));
+      $("btn-home-here").click();
+      const saved = F.localStorage.getItem("greenwalk.home");
+      check("주소로 찾기: 좌표만 저장 (주소 글자 없음)", /^\{"lat":[\d.]+,"lon":[\d.]+\}$/.test(saved) && !/화곡/.test(saved), saved);
+      const nom = T.reqs.filter((r) => r.url.includes("nominatim"));
+      check("주소로 찾기: Nominatim 1회, 주소 글자만 보냄", nom.length === 1 &&
+        nom[0].url.startsWith("https://nominatim.openstreetmap.org/search?format=json&countrycodes=kr") &&
+        new URL(nom[0].url).searchParams.get("q") === "화곡동 테스트", nom.map((r) => r.url).join(" "));
+
+      // ════ 8. 개인정보: 집 좌표·걸은 길·GPS 좌표가 어떤 요청에도 없음 ════
+      const all = T.reqs.map((r) => r.url + " " + r.headers + " " + r.body).join("\n");
+      const leaked = SECRET_STRINGS.filter((x) => all.includes(x));
+      check("개인정보: 집 좌표·걸은 길 기록이 어떤 요청(URL·헤더·본문)에도 없음", leaked.length === 0, leaked.join(","));
+      check("개인정보: /api/signal 요청에는 교차로 번호와 비밀 코드만", api().every((r) =>
+        /^\/api\/signal\?ids=[\d,]+$/.test(new URL(r.url, location.href).pathname + new URL(r.url, location.href).search) &&
+        r.body === "" && Object.keys(JSON.parse(r.headers || "{}")).join(",") === "X-Access-Code"));
+      const rec = JSON.parse(F.localStorage.getItem("greenwalk.walkRecord") || "[]");
+      check("걸은 길 기록: 켜 두면 휴대폰(localStorage)에 5초 간격으로 쌓임", rec.length > RECORD.length &&
+        rec.slice(1).every((q, i) => q[2] - rec[i][2] >= 5000), rec.length);
+    } catch (e) {
+      check("테스트 실행 중 오류", false, e && e.stack ? e.stack : String(e));
+    } finally {
+      if (!stop) {
+        for (let i = localStorage.length - 1; i >= 0; i--) {
+          const k = localStorage.key(i);
+          if (k.startsWith("greenwalk.")) localStorage.removeItem(k);
+        }
+        for (const [k, v] of Object.entries(backup)) localStorage.setItem(k, v);
+      }
+      const r = document.getElementById("result");
+      r.className = fail ? "fail" : "pass";
+      r.textContent = `${fail ? "FAIL" : "ALL PASS"}: ${pass} 통과, ${fail} 실패`;
+      window.__done = true;
+    }
+  })();
+  </script>
+</body>
+</html>

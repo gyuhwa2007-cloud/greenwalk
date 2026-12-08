@@ -166,7 +166,59 @@
     return out;
   }
 
+  // ───────────────────────── 집 위치 · 걸은 길 기록 (휴대폰 안에서만 씀) ─────────────────────────
+
+  /** 집 좌표 검사 → {lat, lon} (소수 6자리) 또는 null. 주소 글자는 받지 않음 */
+  function cleanHome(v) {
+    if (!v || !Number.isFinite(Number(v.lat)) || !Number.isFinite(Number(v.lon))) return null;
+    const lat = Number(v.lat), lon = Number(v.lon);
+    if (lat < 33 || lat > 39 || lon < 124 || lon > 132) return null; // 대한민국 밖이면 잘못된 값
+    return { lat: Math.round(lat * 1e6) / 1e6, lon: Math.round(lon * 1e6) / 1e6 };
+  }
+
+  /**
+   * 집(또는 1.5km 안의 GPS 위치) → 경로 첫 지점 점선의 시작점.
+   * GPS 가 경로 첫 지점 maxM 안이면 GPS, 아니면 집, 둘 다 없으면 null
+   */
+  function dashOrigin(home, pos, path, maxM) {
+    if (pos && gpsNearRoute(path, pos, maxM)) return { lat: pos.lat, lon: pos.lon, from: "gps" };
+    if (home) return { lat: home.lat, lon: home.lon, from: "home" };
+    return null;
+  }
+
+  /** 걸은 길 기록에 점 하나 더하기: 정확도 maxAcc(30m) 이내, 앞 점과 minMs(5초) 이상 차이날 때만 */
+  function addRecordPoint(list, p, opts) {
+    const o = opts || {};
+    const arr = Array.isArray(list) ? list : [];
+    if (!p || !(p.acc <= (o.maxAcc || 30))) return arr;
+    const last = arr[arr.length - 1];
+    if (last && p.t - last[2] < (o.minMs || 5000)) return arr;
+    const next = arr.concat([[Math.round(p.lat * 1e6) / 1e6, Math.round(p.lon * 1e6) / 1e6, p.t]]);
+    const max = o.maxPoints || 3000;
+    return next.length > max ? next.slice(next.length - max) : next;
+  }
+
+  /** 기록 중 "집 → 강서로(경로 첫 지점)" 부분: 처음으로 첫 지점 radiusM 안에 들어온 점까지 */
+  function recordToRoute(list, start, radiusM) {
+    const pts = (list || []).filter((q) => Array.isArray(q) && Number.isFinite(q[0]) && Number.isFinite(q[1]));
+    if (!start) return pts.map((q) => [q[0], q[1]]);
+    const r = radiusM || 30;
+    const out = [];
+    for (const q of pts) {
+      out.push([q[0], q[1]]);
+      if (haversineMeters(q[0], q[1], start[0], start[1]) <= r) break;
+    }
+    return out;
+  }
+
+  /** 교회(도착지)에서 radiusM(30m) 안에 들어왔는지 */
+  function isArrived(pos, dest, radiusM) {
+    if (!pos || !dest) return false;
+    return haversineMeters(pos.lat, pos.lon, dest.lat, dest.lon) <= (radiusM || 30);
+  }
+
   Object.assign(C, {
+    cleanHome, dashOrigin, addRecordPoint, recordToRoute, isArrived,
     haversineMeters, gpsNearRoute, pathFromPosition, updateCrossingTrack,
     pruneSamples, isStationary, rectsOverlap, placeBubbles,
   });

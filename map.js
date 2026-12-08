@@ -1,6 +1,8 @@
 /*
  * 이 파일이 하는 일: 지도 (Leaflet + CARTO Voyager 타일, 키가 없으면 OpenStreetMap 타일)
  *  - 경로 선(선택한 경로 = 파랑 + 흰 테두리 + 화살표, 나머지 = 회청색), 말풍선, 횡단보도 신호 알약, 도착 핀, 현재 위치
+ *  - 집 아이콘 + 집(또는 1.5km 안의 GPS) → 각 경로 첫 지점 파란 점선, 걸은 길 기록(집 → 강서로) 실선
+ *    (집 위치·기록은 localStorage 에서 읽어 지도에 그리기만 함, 어디로도 보내지 않음)
  *  - 지도 맞추기. 아이콘은 모두 인라인 SVG (이모티콘 쓰지 않음). ui.js 가 만든 window.GreenWalkApp 을 씀
  */
 (function () {
@@ -12,6 +14,8 @@
   const BLUE = "#1E6FFF";
   const ICON_WALKER = `<svg class="walker" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="${BLUE}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="13" cy="4" r="2" fill="${BLUE}" stroke="none"/><path d="M12.5 8l-2 6 3 2.5 1 5M10.5 14l-1.5 3.5-2.5 3M12.5 8l2.5 3h3M12.5 8L9 10l-1.5 3"/></svg>`;
   const ICON_PIN = `<svg viewBox="0 0 46 56" width="46" height="56" aria-hidden="true"><path d="M23 2C11.4 2 2 11.2 2 22.6 2 37 23 54 23 54S44 37 44 22.6C44 11.2 34.6 2 23 2z" fill="#F04452" stroke="#fff" stroke-width="2"/><text x="23" y="27" text-anchor="middle" font-size="12" font-weight="700" fill="#fff" font-family="Pretendard, sans-serif">도착</text></svg>`;
+  const ICON_HOME = `<svg viewBox="0 0 34 34" width="34" height="34" aria-hidden="true"><circle cx="17" cy="17" r="15" fill="#fff" stroke="#4E5968" stroke-width="2"/><path d="M9.5 16.5L17 10l7.5 6.5M12 14.5V24h10v-9.5M15 24v-5h4v5" fill="none" stroke="#4E5968" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  const PIN_SIZE = [46, 56], PIN_ANCHOR = [23, 54];
   const arrowSvg = (deg) => `<svg viewBox="0 0 12 12" width="12" height="12" style="transform:rotate(${deg}deg)" aria-hidden="true"><path d="M3.5 2.5L8 6l-4.5 3.5" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
   function initMap() {
@@ -50,7 +54,7 @@
       const dim = line("routesDim", "#A8B5C8", 5).addTo(map);
       const outline = line("routesSel", "#fff", 12);
       const main = line("routesSel", BLUE, 8);
-      // 현재 위치 → 첫 지점: 파란 동그란 점선
+      // 집(또는 1.5km 안의 GPS) → 첫 지점: 파란 동그란 점선 (모든 경로)
       const dash = line("routesSel", BLUE, 6, { dashArray: "0.1 11" });
       hit.on("click", pick);
       const bubble = L.marker(r.bubble ? r.bubble.at : [c0.lat, c0.lon], { keyboard: false, zIndexOffset: 500 }).on("click", pick);
@@ -70,9 +74,11 @@
     // 도착(교회): 빨간 물방울 핀 + 흰 글씨 "도착"
     const ch = CFG.church;
     L.marker([ch.lat, ch.lon], {
-      icon: L.divIcon({ className: "pin-icon", html: ICON_PIN, iconSize: [46, 56], iconAnchor: [23, 54] }),
+      icon: L.divIcon({ className: "pin-icon", html: ICON_PIN, iconSize: PIN_SIZE, iconAnchor: PIN_ANCHOR }),
       title: ch.label, zIndexOffset: 1200, keyboard: false,
     }).addTo(map);
+    // 집 아이콘·걸은 길 (drawHome 이 채움)
+    S.homeLayer = L.layerGroup().addTo(map);
     map.on("zoomend", () => { layoutBubbles(); drawArrows(); });
   }
 
@@ -128,7 +134,14 @@
    */
   function layoutBubbles() {
     if (!S.map) return;
-    const obstacles = [];
+    // 피할 것: 도착 핀, 집 아이콘, 신호 알약
+    const ch = S.map.latLngToContainerPoint([CFG.church.lat, CFG.church.lon]);
+    const obstacles = [{ left: ch.x - PIN_ANCHOR[0], top: ch.y - PIN_ANCHOR[1], w: PIN_SIZE[0], h: PIN_SIZE[1] }];
+    const home = A.loadHome();
+    if (home) {
+      const hpx = S.map.latLngToContainerPoint([home.lat, home.lon]);
+      obstacles.push({ left: hpx.x - 17, top: hpx.y - 17, w: 34, h: 34 });
+    }
     for (const key of Object.keys(S.markers)) {
       const m = S.markers[key];
       if (!m.w) continue;
@@ -224,28 +237,56 @@
     return counts;
   }
 
+  /** 집 아이콘 + 걸은 길 기록(집 → 선택한 경로 첫 지점까지) 실선. 바뀔 때만 다시 그림 */
+  function drawHome(selId) {
+    if (!S.map || !S.homeLayer) return;
+    const home = A.loadHome();
+    const rec = A.loadRecord();
+    const r = ROUTES.find((x) => x.id === selId);
+    const key = JSON.stringify([home, rec.length, rec.length ? rec[rec.length - 1][2] : 0, selId]);
+    if (key === S.homeKey) return;
+    S.homeKey = key;
+    S.homeLayer.clearLayers();
+    if (rec.length >= 2) {
+      const pts = C.recordToRoute(rec, r && r.path ? r.path[0] : null, 30);
+      if (pts.length >= 2) {
+        L.polyline(pts, { pane: "routesDim", color: BLUE, weight: 5, opacity: 0.85, interactive: false,
+          lineCap: "round", lineJoin: "round" }).addTo(S.homeLayer);
+      }
+    }
+    if (home) {
+      L.marker([home.lat, home.lon], { keyboard: false, interactive: false, zIndexOffset: 800,
+        icon: L.divIcon({ className: "home-icon", html: ICON_HOME, iconSize: [34, 34], iconAnchor: [17, 17] }) })
+        .addTo(S.homeLayer);
+    }
+  }
+
   /** 경로 선·말풍선 그리기: 선택한 경로만 강조, 안내 모드에서는 선택한 경로만 */
   function drawRoutes(results, bestId, selId) {
     if (!S.map) return;
     const pos = A.usablePos();
+    const home = A.loadHome();
+    drawHome(selId);
     S.arrowPath = [];
     for (const r of ROUTES) {
       const L1 = S.lines[r.id];
       const res = results.find((x) => x.route.id === r.id);
       const usable = res && !res.invalid && (S.mode !== "guide" || r.id === selId);
       const sel = usable && r.id === selId;
-      // GPS 위치가 첫 지점에서 1.5km 넘으면 점선 없이 경로만 (집 출발 기준)
+      // 선택한 경로: GPS 가 경로 위(30m 안)면 지금 위치부터 실선
       const near = pos && A.nearRoute(r.path, pos);
       const geo = usable ? C.pathFromPosition(r.path, sel && near ? pos : null) : { solid: [], dashed: null };
       L1.hit.setLatLngs(usable ? r.path : []);
       L1.dim.setLatLngs(usable && !sel ? r.path : []);
+      // 점선: 집(또는 1.5km 안의 GPS) → 이 경로 첫 지점. GPS 가 이미 경로 위면 점선 없음
+      const o = usable && !(sel && geo.dashed === null && near) ? C.dashOrigin(home, pos, r.path, CFG.GPS_MAX_FROM_START_M) : null;
+      L1.dash.setLatLngs(o ? [[o.lat, o.lon], r.path[0]] : []).addTo(S.map);
       if (sel) {
         L1.outline.setLatLngs(geo.solid).addTo(S.map);
         L1.main.setLatLngs(geo.solid).addTo(S.map);
-        L1.dash.setLatLngs(geo.dashed || []).addTo(S.map);
         S.arrowPath = geo.solid;
       } else {
-        L1.outline.remove(); L1.main.remove(); L1.dash.remove();
+        L1.outline.remove(); L1.main.remove();
       }
       // 말풍선: 위 줄 "추천"/"경로 D", 아래 줄 "17분" — 선택된 것만 파란 배경, 나머지는 작게
       if (!usable || !res.ok || !r.bubble) { L1.bubble.remove(); L1.shown = false; L1.key = ""; continue; }
@@ -261,5 +302,5 @@
     drawArrows();
   }
 
-  Object.assign(A, { ICON_WALKER, initMap, drawMe, fitRoute, signalNow, pillHtml, updateMarkers, drawRoutes });
+  Object.assign(A, { ICON_WALKER, ICON_HOME, initMap, drawMe, fitRoute, signalNow, pillHtml, updateMarkers, drawRoutes });
 })();

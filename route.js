@@ -202,11 +202,39 @@
       arriveText,
       crosswalks: cws,
       waitText: `신호 대기 ${wait}`,
-      // 카드 한 줄: "17:38 도착 · 횡단보도 2 · 대기 1분 13초"
-      metaText: `${arriveText} · 횡단보도 ${cws} · 대기 ${wait}`,
+      // 카드 한 줄: "17:38 도착 · 신호 횡단보도 2 · 대기 1분 13초" (신호 없는 횡단보도는 걷기 구간에 들어 있음)
+      metaText: `${arriveText} · 신호 횡단보도 ${cws} · 대기 ${wait}`,
       noinfo: !!result.unreliable,
       homeBased: !!result.homeBased,   // GPS 대신 config 거리(집 출발 기준)로 계산
     };
+  }
+
+  /** 경로 전체 걷는 거리(m): 걷기 구간 + 횡단보도 길이 (config 거리 기준) */
+  function routeDistanceM(route) {
+    return (route && route.segments || []).reduce((sum, s) =>
+      sum + (s.type === "crosswalk" ? Number(s.length_m) || 0 : Number(s.distance_m) || 0), 0);
+  }
+
+  /**
+   * "출발하기" 화면의 추천 경로: 붙잡아 두기(5초·8초) 없이 늘 비교 시각(최악 대기 기준 도착)이 가장 빠른 경로.
+   *  같으면(1초 안) 신호 정보가 다 있는 경로 → 걷는 거리가 짧은 경로.
+   *  모든 경로에 "정보 없음"이 있으면 allNoinfo = true, 걷는 거리가 가장 짧은 경로를 추천.
+   * @returns {{ best: result|null, allNoinfo: boolean }}
+   */
+  function pickDeparture(results) {
+    const ok = (results || []).filter((r) => r.ok && !r.invalid);
+    if (!ok.length) return { best: null, allNoinfo: false };
+    const dist = (r) => routeDistanceM(r.route);
+    if (ok.every((r) => r.unreliable)) {
+      return { best: ok.slice().sort((a, b) => dist(a) - dist(b) || compareSodOf(a) - compareSodOf(b))[0], allNoinfo: true };
+    }
+    const best = ok.slice().sort((a, b) => {
+      const d = Math.round(compareSodOf(a)) - Math.round(compareSodOf(b));
+      if (d) return d;
+      if (!!a.unreliable !== !!b.unreliable) return a.unreliable ? 1 : -1;
+      return dist(a) - dist(b);
+    })[0];
+    return { best, allNoinfo: false };
   }
 
   /** 카드 순서: 추천 경로가 맨 앞, 나머지는 (비교 기준) 빠른 순. 쓸 수 없는(invalid) 경로는 뺌 */
@@ -225,6 +253,6 @@
 
   Object.assign(C, {
     formatHM, formatDuration, resolveRoutes, computeRoute, compareSodOf, sortResults,
-    remainingRoute, signalIdsToPoll, routeSummary, cardOrder, chooseSelected,
+    remainingRoute, signalIdsToPoll, routeSummary, cardOrder, chooseSelected, routeDistanceM, pickDeparture,
   });
 })(typeof window !== "undefined" ? window : globalThis);

@@ -1,6 +1,7 @@
 /*
  * 이 파일이 하는 일: 실시간 신호 요청(/api/signal)과 신호표(signal_table.json) 불러오기
- *  - 필요한 교차로만, 하루 900회 한도 안에서, 제자리면 쉬고, 걷는 중엔 다음 교차로만 부름
+ *  - 앱을 열 때는 부르지 않음. "출발하기"(또는 "다시 계산")에 경로 교차로 5곳을 한 번, 안내 모드에선 다음 교차로만
+ *  - 하루 900회 한도 안에서, 안내 중 제자리면 쉼
  *  - 받은 값으로 기준점을 갱신하고, 교차로·방향별 신호 모델 모음을 만듦. ui.js 가 만든 window.GreenWalkApp 을 씀
  */
 (function () {
@@ -27,23 +28,22 @@
   }
 
   /**
-   * 호출 조건 (T-Data 호출 횟수 줄이기):
-   *  - 결과·안내 화면(메인)이 보이고 휴대폰 화면이 켜져 있을 때만 (설정 화면·백그라운드에서는 안 부름)
-   *  - 앱을 열 때(또는 10분 넘게 꺼져 있다 다시 볼 때) 경로의 모든 교차로를 한 번 불러 기준점을 먼저 잡음
-   *  - 그다음엔 필요한 교차로만(S.poll.ids, route.js signalIdsToPoll): 걷는 중엔 다음 횡단보도 교차로 하나, 아니면 최대 5곳
-   *  - 교차로마다 간격: 기본 10초, 이어서 계산이 3번 연속 맞은 교차로는 60초 (틀리면 다시 10초)
+   * 안내 모드의 자동 호출 (T-Data 호출 횟수 줄이기):
+   *  - 첫 화면·경로 카드 화면·설정·백그라운드에서는 자동으로 부르지 않음 (경로 카드는 "출발하기"·"다시 계산" 때 한 번씩만)
+   *  - 안내 모드에서만, 다음 횡단보도 교차로 하나(S.poll.ids)를
+   *    기본 10초, 이어서 계산이 3번 연속 맞으면 60초 (틀리면 다시 10초) 간격으로
    *  - 오늘 호출 수가 900회를 넘게 되면 그날은 그만 (이어서 계산 / 예상값만)
    *  - GPS 로 5분 동안 30m 안에만 있었으면 쉼, 다시 움직이면 다시 시작
+   *  - 화면이 오래 꺼졌다 켜져도 다음 교차로만 (간격이 지났으면 바로 한 번)
    */
   function maybePoll() {
     const now = Date.now();
     S.poll.idle = C.isStationary(S.samples, now, { windowMs: CFG.IDLE_WINDOW_MS, radiusM: CFG.IDLE_RADIUS_M });
-    const ids = S.poll.bootstrap ? IDS.slice() : S.poll.ids.filter((id) => now >= (S.poll.nextDue[id] || 0));
+    if (S.phase !== "guide") return;
+    const ids = S.poll.ids.filter((id) => now >= (S.poll.nextDue[id] || 0));
     S.poll.quotaBlocked = !C.canCallApi(usageToday(), Math.max(1, ids.length || S.poll.ids.length), CFG.DAILY_CALL_STOP);
     if (document.hidden || $("screen-main").hidden || S.poll.inflight) return;
-    if (!ids.length || S.poll.quotaBlocked) return;
-    if (!S.poll.bootstrap && S.poll.idle) return;
-    S.poll.bootstrap = false;
+    if (!ids.length || S.poll.quotaBlocked || S.poll.idle) return;
     for (const id of ids) S.poll.nextDue[id] = now + CFG.POLL_INTERVAL_MS; // 응답 뒤 다시 정함
     S.poll.inflight = true;
     pollSignals(ids).finally(() => { S.poll.inflight = false; });
@@ -66,36 +66,47 @@
     return S.table ? C.scheduleHint(S.table, id, dir, dayType, sod) : null;
   }
 
-  /** /api/signal 응답 하나를 관측 기록에 반영: 기준점 만들기/검증, 주기·초록 시간 계산 */
+  /** /api/signal 응답 하나를 관측 기록에 반영: 기준점 만들기/검증, 주기·초록 시간 계산. 쓸 수 있는 방향 수를 돌려줌 */
   function ingestSignal(s, nowMs, nowSod) {
     const dayType = C.dayTypeOf(C.kstDow(nowMs));
     const t = Number.isFinite(s.observedAt) && s.observedAt > 0 ? s.observedAt : nowMs;
+    let used = 0;
     for (const [dir, p] of Object.entries(s.peds || {})) {
       if (!((p.state === "green" || p.state === "red") && p.remainingSec != null)) continue; // 꺼짐·알 수 없음
+      used++;
       const k = C.liveKey(s.id, dir);
       const obsSod = nowSod - (nowMs - t) / 1000;
       S.sig[k] = C.updateTrack(S.sig[k], { t, state: p.state, remaining: p.remainingSec },
         hintFor(s.id, dir, dayType, obsSod), { biasSec: CFG.SIGNAL_BIAS_SEC });
     }
+    return used;
   }
 
-  async function pollSignals(ids) {
+  /**
+   * /api/signal 한 번 부르기 (요청에는 교차로 번호와 비밀 코드만 — 집 위치·걸은 길·GPS 는 절대 넣지 않음)
+   * @returns {Promise<boolean>} 실시간 신호를 하나라도 받았으면 true
+   *  200 이어도 교차로마다 error 만 왔으면(T-Data 한도·장애) 실패로 봄 → "실시간 연결 안 됨" 표시
+   */
+  async function pollSignals(ids, opts) {
+    const o = opts || {};
     const code = A.loadCode();
-    if (!code) { S.api.status = "nocode"; return; }
-    if (S.api.status === "unauthorized" && S.api.badCode === code) return; // 틀린 코드로 계속 요청하지 않음
-    if (!ids || !ids.length) return;
-    if (!C.canCallApi(usageToday(), ids.length, CFG.DAILY_CALL_STOP)) { S.poll.quotaBlocked = true; return; }
+    if (!code) { S.api.status = "nocode"; return false; }
+    if (S.api.status === "unauthorized" && S.api.badCode === code) return false; // 틀린 코드로 계속 요청하지 않음
+    if (!ids || !ids.length) return false;
+    if (!C.canCallApi(usageToday(), ids.length, CFG.DAILY_CALL_STOP)) { S.poll.quotaBlocked = true; return false; }
     const t0 = Date.now();
+    const ctl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = ctl && o.timeoutMs ? setTimeout(() => ctl.abort(), o.timeoutMs) : null;
     try {
       const res = await fetch(`${CFG.signalApiUrl}?ids=${ids.join(",")}`, {
-        headers: { "X-Access-Code": code }, cache: "no-store",
+        headers: { "X-Access-Code": code }, cache: "no-store", signal: ctl ? ctl.signal : undefined,
       });
       const t1 = Date.now();
       // 서버가 T-Data 를 부른 응답(200, 502)만 셈: 교차로 1곳 = 1회
       if (res.status === 200 || res.status === 502) addUsage(ids.length);
-      if (res.status === 429) { setUsageToStop(); S.poll.quotaBlocked = true; S.api.status = "error"; return; }
-      if (res.status === 401) { S.api.status = "unauthorized"; S.api.badCode = code; return; }
-      if (!res.ok) { S.api.status = "error"; return; }
+      if (res.status === 429) { setUsageToStop(); S.poll.quotaBlocked = true; S.api.status = "error"; return false; }
+      if (res.status === 401) { S.api.status = "unauthorized"; S.api.badCode = code; return false; }
+      if (!res.ok) { S.api.status = "error"; return false; }
       const body = await res.json();
       // 휴대폰 시계가 크게(3초 이상) 틀렸을 때만 서버 시각에 맞춤
       if (Number.isFinite(body.serverNow)) {
@@ -104,15 +115,32 @@
         S.clockOffsetMs = Math.abs(off) > 3000 ? off : 0;
       }
       const { nowMs, nowSod } = A.clockNow();
+      let used = 0;
       for (const s of body.signals || []) {
-        if (s && !s.error && s.peds) ingestSignal(s, nowMs, nowSod);
+        if (s && !s.error && s.peds) used += ingestSignal(s, nowMs, nowSod);
       }
       for (const id of ids) S.poll.nextDue[id] = Date.now() + intervalForId(id);
-      S.api.status = "ok";
-    } catch {
-      // 서버까지 갔는지 알 수 없으므로 한도 계산에는 보수적으로 셈
+      S.api.status = used > 0 ? "ok" : "error";
+      return used > 0;
+    } catch (e) {
+      // 서버까지 갔는지 알 수 없으므로 한도 계산에는 보수적으로 셈 (8초 넘겨 끊은 경우 포함)
       addUsage(ids.length);
       S.api.status = "error";
+      S.api.lastError = e && e.name === "AbortError" ? "timeout" : String(e && e.message || e);
+      return false;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  /** "출발하기"·"다시 계산": 제자리여도 경로 교차로(최대 5곳)를 딱 한 번, 최대 8초 기다림 */
+  async function departCall() {
+    if (S.poll.inflight) return false;
+    S.poll.inflight = true;
+    try {
+      return await pollSignals(IDS.slice(0, 5), { timeoutMs: CFG.DEPART_TIMEOUT_MS });
+    } finally {
+      S.poll.inflight = false;
     }
   }
 
@@ -156,5 +184,5 @@
     }
   }
 
-  Object.assign(A, { IDS, usageToday, maybePoll, pollSignals, signalModels, loadSignalTable });
+  Object.assign(A, { IDS, usageToday, maybePoll, pollSignals, departCall, signalModels, loadSignalTable });
 })();

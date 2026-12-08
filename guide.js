@@ -123,5 +123,29 @@
     return { shown: prev.shown, since: prev.since, pending: next, pendingCount: count };
   }
 
-  Object.assign(C, { kmhToMps, mpsToKmh, averageSpeed, validateSpeeds, speedGuidance, stabilizeGuidance });
+  /** 안내 종류 → 소리로 읽을 짧은 말 (뛰라는 말은 없음). 읽지 않는 종류면 null */
+  function voiceText(g) {
+    if (!g) return null;
+    switch (g.kind) {
+      case "faster": return "조금 빨리 걸으세요";
+      case "slower": return "천천히 가세요";
+      case "keep": return "그대로 가세요";
+      case "wait": return `신호 대기, 약 ${Math.max(10, Math.round((g.waitSec || 0) / 10) * 10)}초`;
+      default: return null;
+    }
+  }
+
+  /**
+   * 안내가 바뀌었을 때만 말하고 진동 (같은 안내를 되풀이하지 않음)
+   * prevKind: 지난번 말한 안내 종류(처음엔 null), g: 지금 보이는 안내
+   * @returns {{ kind, text, vibrate } | null} — 바뀌지 않았거나 읽을 말이 없으면 null
+   */
+  function voiceCue(prevKind, g) {
+    if (!g || g.kind === prevKind) return null;
+    const text = voiceText(g);
+    if (!text) return { kind: g.kind, text: null, vibrate: null };
+    return { kind: g.kind, text, vibrate: g.kind === "faster" ? [180, 120, 180] : [180] };
+  }
+
+  Object.assign(C, { kmhToMps, mpsToKmh, averageSpeed, validateSpeeds, speedGuidance, stabilizeGuidance, voiceText, voiceCue });
 })(typeof window !== "undefined" ? window : globalThis);
