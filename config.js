@@ -6,6 +6,13 @@
 const INTERSECTION_1179 = { gangseoNorth: "ET", gangseoSouth: "WT", sideWest: "NT", sideEast: "ST" };
 
 /*
+ * ▶ ① 명덕고교입구(3162) 방향 매핑 — 추정, 현장 확인 필요.
+ *   ET = 북쪽 강서로 횡단보도, WT = 남쪽 강서로 횡단보도 로 추정. 반대면 서로 바꿔 넣으세요.
+ *   경로에는 남쪽 횡단보도만 씁니다(북쪽은 지도에서도 뺌).
+ */
+const INTERSECTION_3162 = { north: "ET", south: "WT" };
+
+/*
  * ▶ 지도 좌표 (전부 추정값 — 현장에서 확인하면 여기 숫자만 고치세요)
  *   횡단보도 위치, 경로 선(path)이 모두 이 값으로 만들어집니다.
  *   위도(lat) 0.0001 ≈ 11 m, 경도(lon) 0.0001 ≈ 8.8 m
@@ -21,14 +28,19 @@ const GEO = {
   LAT_4SIDE: 37.54796,    // ④ 옆길 횡단보도 가운데 위도
   SIDE_HALF: 0.0001,      // 옆길 횡단보도 반 길이 (위도 0.0001 ≈ 11 m → 전체 약 22 m)
   LAT_5: 37.54597,        // ⑤ 교회 앞 횡단보도 위도 (서쪽↔동쪽)
+  LAT_1: 37.55244,        // ① 명덕고교입구 남쪽 횡단보도 위도 (서쪽↔동쪽)
+  LAT_2: 37.55080,        // ② 내발산초교앞 횡단보도 위도 (서쪽↔동쪽)
 };
 const LON_MID = (GEO.LON_W + GEO.LON_E) / 2;            // 강서로 가운데 (강서로 횡단보도 표시 위치)
 const LAT_SIDE_N = GEO.LAT_4SIDE + GEO.SIDE_HALF;       // 옆길 횡단보도 북쪽 끝
 const LAT_SIDE_S = GEO.LAT_4SIDE - GEO.SIDE_HALF;       // 옆길 횡단보도 남쪽 끝
 const CHURCH = { lat: 37.5459669, lon: 126.83657 };     // 교회 (동쪽 인도 쪽) — 직접 입력, 추정값
-// 강서로에 닿는 지점 (경로 선의 시작). 추정: ③ 서쪽 끝. 실제로 강서로에 처음 닿는 곳으로 바꾸세요.
-// ※ 집 좌표는 넣지 마세요. 집 → 이 지점은 GPS 가 있을 때만 현재 위치에서 점선으로 그립니다.
+// 강서로에 닿는 지점 (경로 선의 시작). 경로마다 다름:
+//   A·B-1·B-2·C = ③ 서쪽 끝(추정), D = ② 서쪽 끝, E = ① 서쪽 끝
+// ※ 집 좌표는 넣지 마세요. 집 → 이 지점은 GPS 가 있을 때만(1.5km 이내) 현재 위치에서 점선으로 그립니다.
 const JOIN = [GEO.LAT_3, GEO.LON_W];
+const JOIN_D = [GEO.LAT_2, GEO.LON_W];
+const JOIN_E = [GEO.LAT_1, GEO.LON_W];
 
 /*
  * GreenWalk 설정 파일 — 경로·거리·좌표는 여기서만 고치면 됩니다.
@@ -97,6 +109,20 @@ window.GREENWALK_CONFIG = {
       lat: GEO.LAT_4SIDE, lon: GEO.LON_4E,
       ends: [[LAT_SIDE_N, GEO.LON_4E], [LAT_SIDE_S, GEO.LON_4E]],
     },
+    myeongdeokSouth: {
+      label: "① 명덕고교입구 남쪽 횡단보도 (강서로)", short: "① 명덕고교입구",
+      crosswalk_id: 3162, direction: INTERSECTION_3162.south, axis: "ew", labelSide: "e",
+      length_m: 28,                                                        // 직접 입력
+      lat: GEO.LAT_1, lon: LON_MID,
+      ends: [[GEO.LAT_1, GEO.LON_W], [GEO.LAT_1, GEO.LON_E]],
+    },
+    naebalsan: {
+      label: "② 내발산초교앞 횡단보도 (강서로)", short: "② 내발산초교앞",
+      crosswalk_id: 1091, direction: "WT", axis: "ew", labelSide: "e",
+      length_m: 28,                                                        // 직접 입력
+      lat: GEO.LAT_2, lon: LON_MID,
+      ends: [[GEO.LAT_2, GEO.LON_W], [GEO.LAT_2, GEO.LON_E]],
+    },
     church915: {
       label: "⑤ 교회 앞 횡단보도", short: "⑤ 교회 앞",
       crosswalk_id: 915, direction: "SW", axis: "ew", labelSide: "w",
@@ -105,13 +131,6 @@ window.GREENWALK_CONFIG = {
       ends: [[GEO.LAT_5, GEO.LON_W], [GEO.LAT_5, GEO.LON_E]],
     },
   },
-
-  // 지도에 신호만 표시하는 횡단보도 (경로 비교·실시간 요청에는 쓰지 않음). 좌표는 signal_table.json 교차로 좌표
-  displayOnlySignals: [
-    { key: "sig3162ET", short: "① 3162 ET", crosswalk_id: 3162, direction: "ET", lat: 37.5526205, lon: 126.836326, labelSide: "e" },
-    { key: "sig3162WT", short: "① 3162 WT", crosswalk_id: 3162, direction: "WT", lat: 37.5526205, lon: 126.836326, labelSide: "w" },
-    { key: "sig1091WT", short: "② 1091 WT", crosswalk_id: 1091, direction: "WT", lat: 37.5508022, lon: 126.8363575, labelSide: "w" },
-  ],
 
   routes: [
     {
@@ -126,7 +145,7 @@ window.GREENWALK_CONFIG = {
       ],
       path: [JOIN, [GEO.LAT_3, GEO.LON_E], [LAT_SIDE_N, GEO.LON_E], [LAT_SIDE_N, GEO.LON_4E],
         [LAT_SIDE_S, GEO.LON_4E], [LAT_SIDE_S, GEO.LON_E], [GEO.LAT_5, GEO.LON_E], [CHURCH.lat, CHURCH.lon]],
-      bubble: { at: [37.5489, GEO.LON_E], side: "e" },
+      bubble: { at: [GEO.LAT_3, GEO.LON_W], side: "w" },
     },
     {
       // 서쪽 인도로 ④ 도착 → 북쪽 강서로 건넘 → 동쪽 옆길 건넘 → 교회
@@ -170,10 +189,39 @@ window.GREENWALK_CONFIG = {
         [LAT_SIDE_S, GEO.LON_W], [GEO.LAT_5, GEO.LON_W], [GEO.LAT_5, GEO.LON_E], [CHURCH.lat, CHURCH.lon]],
       bubble: { at: [37.5470, GEO.LON_W], side: "w" },
     },
+    {
+      // 서쪽 인도로 ② 도착 → ② 건넘 → 동쪽 인도로 남쪽 → ④ 동쪽 옆길 건넘 → 교회
+      id: "D", name: "경로 D",
+      segments: [
+        { type: "walk", label: "출발 → ② 내발산초교앞", distance_m: 520 },     // 직접 입력 (카카오 경로)
+        { type: "crosswalk", ref: "naebalsan" },
+        { type: "walk", label: "② → ④ 동쪽 옆길", distance_m: 305 },            // 직접 입력
+        { type: "crosswalk", ref: "sideEast" },
+        { type: "walk", label: "④ 동쪽 옆길 → 교회", distance_m: 336 },         // 직접 입력
+      ],
+      path: [JOIN_D, [GEO.LAT_2, GEO.LON_E], [LAT_SIDE_N, GEO.LON_E], [LAT_SIDE_N, GEO.LON_4E],
+        [LAT_SIDE_S, GEO.LON_4E], [LAT_SIDE_S, GEO.LON_E], [GEO.LAT_5, GEO.LON_E], [CHURCH.lat, CHURCH.lon]],
+      bubble: { at: [37.5501, GEO.LON_E], side: "e" },
+    },
+    {
+      // 서쪽 인도로 ① 남쪽 도착 → ① 건넘 → 동쪽 인도로 남쪽 → ④ 동쪽 옆길 건넘 → 교회
+      id: "E", name: "경로 E",
+      segments: [
+        { type: "walk", label: "출발 → ① 명덕고교입구", distance_m: 459 },     // 직접 입력 (카카오 도보 경로)
+        { type: "crosswalk", ref: "myeongdeokSouth" },
+        { type: "walk", label: "① → ④ 동쪽 옆길", distance_m: 487 },            // 직접 입력
+        { type: "crosswalk", ref: "sideEast" },
+        { type: "walk", label: "④ 동쪽 옆길 → 교회", distance_m: 336 },         // 직접 입력
+      ],
+      path: [JOIN_E, [GEO.LAT_1, GEO.LON_E], [LAT_SIDE_N, GEO.LON_E], [LAT_SIDE_N, GEO.LON_4E],
+        [LAT_SIDE_S, GEO.LON_4E], [LAT_SIDE_S, GEO.LON_E], [GEO.LAT_5, GEO.LON_E], [CHURCH.lat, CHURCH.lon]],
+      bubble: { at: [37.5517, GEO.LON_E], side: "e" },
+    },
   ],
 
   SAFETY_MARGIN_SEC: 5,          // 건널 수 있음 = 남은 초록 ≥ 길이 ÷ 평소 속도 + 이 값
   GPS_DISTANCE_FACTOR: 1.2,      // GPS 직선거리 보정
+  GPS_MAX_FROM_START_M: 1500,    // GPS 위치가 경로 첫 지점에서 이보다 멀면 GPS 거리 대신 config 거리("집 출발 기준")
   GUIDE_START_M_DEFAULT: 100,    // 안내 시작 거리 기본값 (설정에서 바꿀 수 있음)
   POLL_INTERVAL_MS: 10000,        // 실시간 신호 요청 간격 (그 사이에는 1초씩 줄여 표시)
   POLL_VERIFIED_INTERVAL_MS: 60000, // 이어서 계산이 3번 연속 맞은 교차로는 이 간격으로만 확인

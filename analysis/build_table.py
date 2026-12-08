@@ -129,7 +129,7 @@ table = dict(
                 '어느 구간에도 들지 않는 시각은 신호 정보 없음(계획 전환 중이거나 기록 없음, 또는 감응식). '
                 'phase_sec 에는 잔여시간 보정 +0.7초가 이미 들어 있다.'),
     validation=('13일 데이터로 같은 요일종류의 다른 날만 써서 실제 초록 시작을 맞혀 본 결과: '
-                '1179·21179·3162는 평일 99%, 토 99%, 일 96%가 1초 이내. 915 SW는 2초 이내 97~100%(1초짜리 가짜 초록 제외). 1091 WT는 7~10시 불규칙 → actuated.'),
+                '1179·21179·3162는 평일 99%, 토 99%, 일 96%가 1초 이내. 915 SW는 2초 이내 97~100%(1초짜리 가짜 초록 제외). 1091 WT는 평일 7:52~10:13 불규칙 → 그 시간만 표에서 제외.'),
     crosswalks=[],
 )
 for iid, dirs in TARGET.items():
@@ -140,12 +140,12 @@ for iid, dirs in TARGET.items():
         for dtp in ('weekday', 'saturday', 'sunday'):
             s = sub[sub.dtype == dtp]
             sched[dtp] = build(s[s.kind == 'start'], s[s.kind == 'end'], len(days_by_type[dtp]))
-        c['directions'][d] = dict(actuated=(iid == 1091), schedules=sched)
+        c['directions'][d] = dict(actuated=False, schedules=sched)
     if iid == 915:
         c['note'] = ('SW: 고정 주기. 13일 검증(1초짜리 가짜 초록 101건 제외)에서 진짜 초록 358번 모두 약 32초, 예정 시각 ±2초 '
                      '(평일 100%, 토 97%, 일 98%). 감응식 아님.')
     if iid == 1091:
-        c['note'] = (c.get('note', '') + ' / 7~10시 고정 주기 아님 → 감응식 취급(실시간만).').strip(' /')
+        c['note'] = (c.get('note', '') + ' / 평일 7:52~10:13 은 주기가 불규칙해 신호표에서 빠짐(그 시간은 정보 없음). 나머지 시간은 2초 이내 거의 100%.').strip(' /')
     table['crosswalks'].append(c)
 
 json.dump(table, open(out_path, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)

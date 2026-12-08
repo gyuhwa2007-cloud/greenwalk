@@ -600,8 +600,6 @@
   });
 
   // ───────────────────────── 지도 (Leaflet + OSM) ─────────────────────────
-  const EXTRA = (CFG.displayOnlySignals || []).filter((x) => Number.isFinite(x.lat) && Number.isFinite(x.lon));
-
   function initMap() {
     if (typeof L === "undefined") {
       $("map").innerHTML = '<p class="notice warn" style="margin:70px 12px">지도를 불러오지 못했어요. 계산과 안내는 그대로 동작해요.</p>';
@@ -628,7 +626,7 @@
       const dash = L.polyline([], { pane: "routesSel", color: "#1f6feb", weight: 4, opacity: 0.9, dashArray: "2 9", interactive: false });
       hit.on("click", pick);
       const bubble = L.marker(r.bubble ? r.bubble.at : [c0.lat, c0.lon], { keyboard: false, zIndexOffset: 500 }).on("click", pick);
-      S.lines[r.id] = { hit, dim, outline, main, dash, bubble, html: "", sel: null };
+      S.lines[r.id] = { hit, dim, outline, main, dash, bubble, html: "", key: "", text: "", sel: false, shown: false };
     }
     // 횡단보도: 양 끝을 잇는 짧은 선 + 신호 표시
     for (const key of CW_KEYS) {
@@ -641,11 +639,7 @@
       }
       S.markers[key] = { marker: L.marker([cw.lat, cw.lon], { keyboard: false, zIndexOffset: 1000 }).addTo(map), html: "" };
     }
-    // ①② 신호 표시만 (경로 비교에는 쓰지 않음)
-    for (const x of EXTRA) {
-      L.circleMarker([x.lat, x.lon], { radius: 4, color: "#111", weight: 2, fillColor: "#fff", fillOpacity: 1 }).addTo(map);
-      S.markers[x.key] = { marker: L.marker([x.lat, x.lon], { keyboard: false, title: x.short }).addTo(map), html: "", extra: x };
-    }
+    map.on("zoomend", () => layoutBubbles());
     const ch = CFG.church;
     L.marker([ch.lat, ch.lon], {
       icon: L.divIcon({ className: "church-icon", html: "⛪", iconSize: [30, 30], iconAnchor: [15, 15] }),
@@ -672,7 +666,7 @@
     if (!r || !r.path) return;
     const pts = r.path.slice();
     const p = usablePos();
-    if (p) pts.push([p.lat, p.lon]);
+    if (p && C.gpsNearRoute(r.path, p, CFG.GPS_MAX_FROM_START_M)) pts.push([p.lat, p.lon]);
     const sheet = $("sheet");
     const bottom = sheet && !sheet.hidden ? sheet.offsetHeight : 80;
     S.map.fitBounds(pts, { paddingTopLeft: [40, 80], paddingBottomRight: [80, bottom + 30], maxZoom: 18 });
@@ -688,16 +682,48 @@
       default: return [-gap, h / 2]; // "e"
     }
   }
-  /** 말풍선 위치: 점에서 어느 쪽으로 띄울지 */
-  function bubbleAnchor(side, w) {
-    const h = 30, g = 10;
-    switch (side) {
-      case "ne": return [-g, h + g];
-      case "nw": return [w + g, h + g];
-      case "se": return [-g, -g];
-      case "sw": return [w + g, -g];
-      case "w": return [w + g, h / 2];
-      default: return [-g, h / 2]; // "e"
+  /** 말풍선 글자 폭 재기 (겹침 계산용) */
+  let measureCtx = null;
+  function bubbleSize(text, sel) {
+    if (!measureCtx) measureCtx = document.createElement("canvas").getContext("2d");
+    const fam = getComputedStyle(document.body).fontFamily || "sans-serif";
+    measureCtx.font = `${sel ? 800 : 700} ${sel ? 17 : 13}px ${fam}`;
+    const w = Math.ceil(measureCtx.measureText(text).width) + (sel ? 24 : 18) + 2;
+    return { w, h: sel ? 32 : 24 };
+  }
+
+  /**
+   * 말풍선 자리 잡기: 선택한 경로 → 추천 → 나머지 순서로, 서로·신호 표시와 겹치지 않는 쪽을 고름 (calc.placeBubbles)
+   * 확대/축소하면 다시 계산
+   */
+  function layoutBubbles() {
+    if (!S.map) return;
+    const obstacles = [];
+    for (const key of Object.keys(S.markers)) {
+      const cw = CFG.crosswalks[key];
+      const p = S.map.latLngToContainerPoint([cw.lat, cw.lon]);
+      const a = iconAnchor(cw.labelSide);
+      obstacles.push({ left: p.x - a[0], top: p.y - a[1], w: 56, h: 44 });
+    }
+    const items = [];
+    for (const r of ROUTES) {
+      const L1 = S.lines[r.id];
+      if (!L1.shown) continue;
+      const p = S.map.latLngToContainerPoint(r.bubble.at);
+      const sz = bubbleSize(L1.text, L1.sel);
+      items.push({ id: r.id, x: p.x, y: p.y, w: sz.w, h: sz.h, side: r.bubble.side, rank: L1.sel ? 0 : L1.best ? 1 : 2 });
+    }
+    items.sort((a, b) => a.rank - b.rank);
+    const pos = C.placeBubbles(items, obstacles);
+    for (const it of items) {
+      const L1 = S.lines[it.id];
+      const q = pos[it.id];
+      const anchor = [Math.round(it.x - q.left), Math.round(it.y - q.top)];
+      const key = L1.html + "|" + anchor.join(",") + "|" + it.w;
+      if (L1.key === key) continue;
+      L1.key = key;
+      L1.bubble.setIcon(L.divIcon({ className: "bubble-icon", html: L1.html, iconSize: [it.w, it.h], iconAnchor: anchor }));
+      L1.bubble.setZIndexOffset(L1.sel ? 900 : 500);
     }
   }
 
@@ -721,22 +747,19 @@
 
   function updateMarkers(nowSod, M, routeKeys) {
     const counts = { live: 0, chain: 0 };
-    for (const key of Object.keys(S.markers).length ? Object.keys(S.markers) : CW_KEYS) {
-      const m = S.markers[key];
-      const cw = m && m.extra ? m.extra : CFG.crosswalks[key];
+    for (const key of CW_KEYS) {
+      const cw = CFG.crosswalks[key];
       const s = signalNow(cw, nowSod, M);
-      if (!(m && m.extra)) {
-        if (s.source === "live") counts.live++;
-        if (s.source === "chain") counts.chain++;
-      }
+      if (s.source === "live") counts.live++;
+      if (s.source === "chain") counts.chain++;
+      const m = S.markers[key];
       if (!S.map || !m) continue;
-      const cls = (routeKeys.has(key) ? " on-route" : "") + (s.noinfo ? " noinfo" : "") + (m.extra ? " extra" : "");
-      const name = m.extra ? `<span class="src">${esc(m.extra.short)}</span>` : "";
-      const html = `<div class="sig ${s.tone}${cls}">${name}<span class="sec">${s.sec}</span><span class="src">${s.src}</span></div>`;
+      const cls = (routeKeys.has(key) ? " on-route" : "") + (s.noinfo ? " noinfo" : "");
+      const html = `<div class="sig ${s.tone}${cls}"><span class="sec">${s.sec}</span><span class="src">${s.src}</span></div>`;
       if (m.html !== html) {
         m.html = html;
         m.marker.setIcon(L.divIcon({
-          className: "sig-icon", html, iconSize: [56, m.extra ? 56 : 44],
+          className: "sig-icon", html, iconSize: [56, 44],
           iconAnchor: iconAnchor(cw.labelSide),
         }));
       }
@@ -754,7 +777,9 @@
       // 안내 모드에서는 선택한 경로만 보여 줌
       const usable = res && !res.invalid && (S.mode !== "guide" || r.id === selId);
       const sel = usable && r.id === selId;
-      const geo = usable ? C.pathFromPosition(r.path, sel ? pos : null) : { solid: [], dashed: null };
+      // GPS 위치가 첫 지점에서 1.5km 넘으면 점선 없이 경로만 (집 출발 기준)
+      const near = pos && C.gpsNearRoute(r.path, pos, CFG.GPS_MAX_FROM_START_M);
+      const geo = usable ? C.pathFromPosition(r.path, sel && near ? pos : null) : { solid: [], dashed: null };
       L1.hit.setLatLngs(usable ? r.path : []);
       L1.dim.setLatLngs(usable && !sel ? r.path : []);
       if (sel) {
@@ -764,19 +789,17 @@
       } else {
         L1.outline.remove(); L1.main.remove(); L1.dash.remove();
       }
-      // 말풍선: "추천 16분" / "경로 B-2 17분" — 선택된 것만 파란 배경
-      if (!usable || !res.ok || !r.bubble) { L1.bubble.remove(); L1.html = ""; continue; }
+      // 말풍선: "추천 16분" / "경로 B-2 17분" — 선택된 것만 파란 배경·크게, 나머지는 작게
+      if (!usable || !res.ok || !r.bubble) { L1.bubble.remove(); L1.shown = false; L1.html = ""; L1.key = ""; continue; }
       const sm = C.routeSummary(res, r.id === bestId);
-      const html = `<div class="bubble${sel ? " sel" : ""}">${esc(sm.bubble)}</div>`;
-      if (L1.html !== html) {
-        L1.html = html;
-        const w = Math.round(sm.bubble.length * (sel ? 11 : 10) + 26);
-        L1.bubble.setIcon(L.divIcon({ className: "bubble-icon", html, iconSize: [w, 30],
-          iconAnchor: bubbleAnchor(r.bubble.side, w) }));
-        L1.bubble.setZIndexOffset(sel ? 900 : 500);
-      }
+      L1.text = sm.bubble;
+      L1.sel = sel;
+      L1.best = r.id === bestId;
+      L1.html = `<div class="bubble${sel ? " sel" : ""}">${esc(sm.bubble)}</div>`;
+      L1.shown = true;
       if (!S.map.hasLayer(L1.bubble)) L1.bubble.addTo(S.map);
     }
+    layoutBubbles();
   }
 
   // ───────────────────────── 경로 선택 ─────────────────────────
@@ -793,12 +816,16 @@
     const pos = usablePos();
     const opts = { marginSec: CFG.SAFETY_MARGIN_SEC, modelFor: M.modelFor };
     return C.sortResults(ROUTES.map((route) => {
-      const rem = C.remainingRoute(route, S.passed, pos, CFG.church, CFG.GPS_DISTANCE_FACTOR);
+      // GPS 위치가 경로 첫 지점에서 1.5km 넘게 떨어져 있으면 GPS 거리 대신 config 거리 (집 출발 기준)
+      const near = C.gpsNearRoute(route.path, pos, CFG.GPS_MAX_FROM_START_M);
+      const rem = C.remainingRoute(route, S.passed, near ? pos : null, CFG.church, CFG.GPS_DISTANCE_FACTOR);
       if (rem.invalid) {
         return { route, ok: false, invalid: true, error: "이미 다른 횡단보도를 건너서 이 경로는 쓸 수 없어요." };
       }
       const r = C.computeRoute(rem.route, S.table, sp.normal.mps, nowSod, opts);
       r.rem = rem;
+      r.homeBased = !near;
+      r.gpsFar = !!pos && !near;
       return r;
     }));
   }
@@ -829,7 +856,8 @@
     }
     if (D == null) {
       return { kind: "nogps", tone: "gray", text: "평소 속도로 출발하세요",
-        sub: S.gpsError || "GPS 위치가 잡히면 ‘빨리 / 천천히’를 알려 드려요." };
+        sub: route.gpsFar ? "집 출발 기준 · 경로 가까이 가면 ‘빨리 / 천천히’를 알려 드려요."
+          : S.gpsError || "GPS 위치가 잡히면 ‘빨리 / 천천히’를 알려 드려요." };
     }
     const guideM = loadGuideM();
     if (D > guideM) {
@@ -868,7 +896,8 @@
     const selId = C.chooseSelected(results, best ? best.route.id : null, S.sel.manualId);
     const sel = results.find((r) => r.ok && r.route.id === selId) || null;
     // 다음 실시간 요청에 필요한 교차로 (걷는 중 = GPS 위치가 잡혀 있음) — 선택한 경로 기준
-    S.poll.ids = C.signalIdsToPoll(results, sel, !!usablePos());
+    // 걷는 중 = 선택한 경로 1.5km 안에서 GPS 위치를 쓰는 중 → 다음 횡단보도 하나만, 아니면 최대 5곳
+    S.poll.ids = C.signalIdsToPoll(results, sel, !!(sel && usablePos() && !sel.homeBased));
     maybePoll();
     const routeKeys = new Set(sel ? sel.steps.filter((s) => s.type === "crosswalk").map((s) => s.key) : []);
     updateBadge(updateMarkers(nowSod, M, routeKeys));
@@ -913,6 +942,7 @@
       const s = C.routeSummary(r, best && r.route.id === best.route.id);
       return `<button class="rcard${r.route.id === selId ? " sel" : ""}" data-route="${esc(r.route.id)}" role="option" aria-selected="${r.route.id === selId}">
         <div class="rc-title${best && r.route.id === best.route.id ? " best" : ""}">${esc(s.title)}</div>
+        ${s.homeBased ? '<div class="rc-home">집 출발 기준</div>' : ""}
         <div class="rc-min">${esc(s.minutesText)}</div>
         <div class="rc-arr">${esc(s.arriveText)}</div>
         <div class="rc-meta">횡단보도 ${s.crosswalks}개 · ${esc(s.waitText)}</div>

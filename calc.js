@@ -919,7 +919,8 @@
    *  - 남은 횡단보도가 없으면 빈 목록 → 호출하지 않음
    * results: computeRoute 결과 목록(남은 경로 기준), best: 추천 결과
    */
-  function signalIdsToPoll(results, best, walking) {
+  function signalIdsToPoll(results, best, walking, maxIds) {
+    const max = maxIds || 5; // /api/signal 은 한 번에 최대 5곳
     if (walking) {
       const next = best && best.ok ? best.steps.find((s) => s.type === "crosswalk") : null;
       return next ? [Number(next.crosswalkId)] : [];
@@ -929,7 +930,7 @@
       if (!r.ok) continue;
       for (const s of r.steps) if (s.type === "crosswalk") ids.add(Number(s.crosswalkId));
     }
-    return [...ids].sort((a, b) => a - b);
+    return [...ids].sort((a, b) => a - b).slice(0, max);
   }
 
   // ───────────────────────── 하루 호출 한도 (T-Data 개발 계정 1,000회/일) ─────────────────────────
@@ -1135,6 +1136,7 @@
       crosswalks: cws,
       waitText: `신호 대기 ${formatDuration(result.totalWait || 0)}`,
       noinfo: !!result.unreliable,
+      homeBased: !!result.homeBased,   // GPS 대신 config 거리(집 출발 기준)로 계산
     };
   }
 
@@ -1180,6 +1182,61 @@
     return { solid: [proj].concat(pts.slice(best.i + 1)), dashed: null };
   }
 
+  /**
+   * GPS 위치를 이 경로 계산에 쓸지: 경로 첫 지점(강서로 도착 지점)에서 maxM(기본 1.5km) 이내일 때만.
+   * 더 멀면(예: 집에서 앱을 켬) GPS 거리 대신 config 거리로 계산("집 출발 기준"), 점선도 안 그림.
+   */
+  function gpsNearRoute(path, pos, maxM) {
+    if (!pos || !Array.isArray(path) || !path.length) return false;
+    return haversineMeters(pos.lat, pos.lon, path[0][0], path[0][1]) <= (maxM || 1500);
+  }
+
+  /**
+   * 지도 말풍선이 서로(그리고 신호 표시와) 겹치지 않게 놓을 자리를 고릅니다. (화면 픽셀 단위)
+   * items: [{ id, x, y, w, h, side }] — (x, y) = 기준점, side = 먼저 해 볼 방향. 앞에 있는 것부터 자리를 잡음
+   * obstacles: [{ left, top, w, h }] — 피해야 할 것(신호 표시 등)
+   * @returns { id: { left, top, side } } — 말풍선 왼쪽 위 (기준점 기준이 아니라 화면 좌표)
+   */
+  const BUBBLE_SIDES = ["e", "w", "ne", "nw", "se", "sw", "n", "s"];
+  function bubbleRect(x, y, w, h, side, extra) {
+    const g = 8 + (extra || 0);
+    switch (side) {
+      case "w": return { left: x - g - w, top: y - h / 2 };
+      case "ne": return { left: x + g, top: y - g - h };
+      case "nw": return { left: x - g - w, top: y - g - h };
+      case "se": return { left: x + g, top: y + g };
+      case "sw": return { left: x - g - w, top: y + g };
+      case "n": return { left: x - w / 2, top: y - g - h };
+      case "s": return { left: x - w / 2, top: y + g };
+      default: return { left: x + g, top: y - h / 2 }; // "e"
+    }
+  }
+  function rectsOverlap(a, b, pad) {
+    const p = pad || 0;
+    return a.left < b.left + b.w + p && b.left < a.left + a.w + p && a.top < b.top + b.h + p && b.top < a.top + a.h + p;
+  }
+  function placeBubbles(items, obstacles, opts) {
+    const o = opts || {};
+    const pad = o.pad == null ? 3 : o.pad;
+    const placed = (obstacles || []).map((r) => ({ ...r }));
+    const out = {};
+    for (const it of items) {
+      const sides = [it.side || "e"].concat(BUBBLE_SIDES.filter((x) => x !== it.side));
+      let pick = null;
+      for (const extra of [0, 24, 52, 84, 120]) {
+        for (const side of sides) {
+          const r = Object.assign(bubbleRect(it.x, it.y, it.w, it.h, side, extra), { w: it.w, h: it.h });
+          if (!placed.some((q) => rectsOverlap(r, q, pad))) { pick = { ...r, side }; break; }
+        }
+        if (pick) break;
+      }
+      if (!pick) pick = Object.assign(bubbleRect(it.x, it.y, it.w, it.h, it.side), { w: it.w, h: it.h, side: it.side });
+      placed.push(pick);
+      out[it.id] = { left: pick.left, top: pick.top, side: pick.side };
+    }
+    return out;
+  }
+
   const api = {
     LIVE_HORIZON_SEC,
     mod, kstSecondsOfDay, hourOf, formatClock, formatHM, formatDuration,
@@ -1196,6 +1253,7 @@
     kstDateString, countForDate, addCallCount, canCallApi, pruneSamples, isStationary,
     speedGuidance, stabilizeGuidance, localXY, updateCrossingTrack,
     routeMinutes, routeSummary, cardOrder, chooseSelected, pathFromPosition,
+    gpsNearRoute, placeBubbles, rectsOverlap,
   };
 
   if (typeof module !== "undefined" && module.exports) module.exports = api;

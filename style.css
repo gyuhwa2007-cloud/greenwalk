@@ -95,6 +95,7 @@ body {
 .rcard.sel { border: 3px solid var(--blue); padding: 9px 11px; }
 .rcard .rc-title { font-size: 15px; font-weight: 800; color: var(--muted); }
 .rcard .rc-title.best { color: var(--blue); }
+.rcard .rc-home { font-size: 13px; font-weight: 700; color: var(--muted); margin-top: 2px; }
 .rcard .rc-min { font-size: 34px; font-weight: 900; line-height: 1.1; }
 .rcard .rc-arr { font-size: 18px; font-weight: 700; }
 .rcard .rc-meta { font-size: 15px; color: var(--muted); white-space: nowrap; }
@@ -198,9 +199,9 @@ input:focus { outline: 3px solid var(--green); border-color: var(--green); }
 /* 지도 위 경로 선 말풍선 */
 .bubble-icon { background: none; border: none; }
 .bubble {
-  display: inline-block; white-space: nowrap; cursor: pointer;
-  font-size: 15px; font-weight: 800; padding: 4px 10px; border-radius: 999px;
-  background: #fff; color: #333; border: 2px solid var(--route-dim); box-shadow: 0 1px 4px rgba(0,0,0,.3);
+  display: block; width: 100%; text-align: center; white-space: nowrap; cursor: pointer;
+  font-size: 13px; font-weight: 700; height: 24px; line-height: 20px; padding: 0 7px; border-radius: 999px;
+  background: #fff; color: #444; border: 2px solid var(--route-dim); box-shadow: 0 1px 3px rgba(0,0,0,.25);
 }
-.bubble.sel { background: var(--blue); color: #fff; border-color: #fff; font-size: 17px; }
-.sig.extra { opacity: .85; transform: scale(.85); }
+.bubble.sel { background: var(--blue); color: #fff; border-color: #fff; font-size: 17px; font-weight: 800;
+  height: 32px; line-height: 28px; padding: 0 10px; box-shadow: 0 2px 6px rgba(0,0,0,.35); }
