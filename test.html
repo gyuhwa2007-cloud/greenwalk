@@ -9,14 +9,17 @@
   </style>
 </head>
 <body>
-  <h1>GreenWalk 테스트 (calc.js · lib/tdata.js · config.js)</h1>
+  <h1>GreenWalk 테스트 (geo · signal · route · guide · lib/tdata.js · config.js)</h1>
   <p>이 파일을 브라우저로 열면 바로 실행됩니다. 실제 T-Data 호출은 하지 않아요.
     실제 signal_table.json 값 확인은 웹 서버로 열었을 때만 실행돼요(파일로 열면 SKIP).</p>
   <div id="summary"></div>
   <ul id="out"></ul>
 
   <script src="config.js"></script>
-  <script src="calc.js"></script>
+  <script src="geo.js"></script>
+  <script src="signal.js"></script>
+  <script src="route.js"></script>
+  <script src="guide.js"></script>
   <script src="lib/tdata.js"></script>
   <script src="test/tests.js"></script>
   <script>
@@ -52,10 +55,15 @@
         return x.status === 200 || (x.status === 0 && x.responseText) ? x.responseText : null;
       } catch (e) { return null; }
     }
-    const sources = { app: readText("app.js"), index: readText("index.html"), files: {} };
+    // 화면 코드 = ui.js + map.js + poll.js
+    const APP_FILES = ["ui.js", "map.js", "poll.js"];
+    const CALC_FILES = ["geo.js", "signal.js", "route.js", "guide.js"];
+    const sources = { index: readText("index.html"), files: {} };
     // 이모티콘 검사할 파일 전부
-    for (const f of ["index.html", "style.css", "app.js", "calc.js", "config.js", "lib/tdata.js", "api/signal.js",
+    for (const f of ["index.html", "style.css", ...APP_FILES, ...CALC_FILES, "config.js", "lib/tdata.js", "api/signal.js",
       "test.html", "test/tests.js", "README.md", "analysis/README.md"]) sources.files[f] = readText(f);
+    sources.app = APP_FILES.every((f) => typeof sources.files[f] === "string")
+      ? APP_FILES.map((f) => sources.files[f]).join("\n") : null;
     try {
       window.runGreenWalkTests(window.GreenWalkCalc, window.GreenWalkTData, window.GREENWALK_CONFIG, check, realTable, skip, sources);
     } catch (e) {

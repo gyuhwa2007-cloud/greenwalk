@@ -1,0 +1,173 @@
+/*
+ * 이 파일이 하는 일: 거리·좌표 계산과 GPS 판단 (화면과 분리된 순수 함수, window.GreenWalkCalc 에 붙음)
+ *  - 두 좌표 거리, GPS 가 경로 1.5km 안인지, 지도 선(현재 위치부터), 횡단보도를 건넜는지, 제자리인지
+ *  - 지도 말풍선이 서로·신호 표시와 겹치지 않는 자리 고르기 (화면 픽셀 좌표)
+ */
+(function (root) {
+  "use strict";
+  const C = (root.GreenWalkCalc = root.GreenWalkCalc || {});
+
+  /** 두 GPS 좌표 사이 거리(m) — 하버사인 공식 */
+  function haversineMeters(lat1, lon1, lat2, lon2) {
+    const R = 6371000;
+    const toRad = (d) => (d * Math.PI) / 180;
+    const dLat = toRad(lat2 - lat1);
+    const dLon = toRad(lon2 - lon1);
+    const a = Math.sin(dLat / 2) ** 2 +
+      Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+    return 2 * R * Math.asin(Math.sqrt(a));
+  }
+
+  /** 기준점(lat0, lon0)에서 (lat, lon)까지 동(x)·북(y) 방향 거리(m) */
+  function localXY(lat, lon, lat0, lon0) {
+    const y = (lat - lat0) * 111320;
+    const x = (lon - lon0) * 111320 * Math.cos((lat0 * Math.PI) / 180);
+    return { x, y };
+  }
+
+  // ───────────────────────── GPS 를 경로 계산에 쓸지 · 지도 선 ─────────────────────────
+
+  /**
+   * GPS 위치를 이 경로 계산에 쓸지: 경로 첫 지점(강서로 도착 지점)에서 maxM(기본 1.5km) 이내일 때만.
+   * 더 멀면(예: 집에서 앱을 켬) GPS 거리 대신 config 거리로 계산("집 출발 기준"), 점선도 안 그림.
+   */
+  function gpsNearRoute(path, pos, maxM) {
+    if (!pos || !Array.isArray(path) || !path.length) return false;
+    return haversineMeters(pos.lat, pos.lon, path[0][0], path[0][1]) <= (maxM || 1500);
+  }
+
+  /**
+   * 지도에 그릴 선: GPS 위치가 경로 선에서 onPathM(기본 30m) 안이면 가장 가까운 점부터 실선,
+   * 멀면 경로 전체를 실선으로 그리고 "현재 위치 → 첫 지점"을 점선으로.
+   * path: [[lat, lon], ...], pos: {lat, lon} 또는 null
+   * @returns {{ solid: [[lat, lon]...], dashed: [[lat, lon],[lat, lon]] | null }}
+   */
+  function pathFromPosition(path, pos, onPathM) {
+    const pts = (path || []).filter((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]));
+    if (!pos || pts.length < 2) return { solid: pts, dashed: null };
+    const lim = onPathM || 30;
+    let best = null;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = localXY(pts[i][0], pts[i][1], pos.lat, pos.lon);
+      const b = localXY(pts[i + 1][0], pts[i + 1][1], pos.lat, pos.lon);
+      const dx = b.x - a.x, dy = b.y - a.y;
+      const len2 = dx * dx + dy * dy;
+      const u = len2 > 0 ? Math.max(0, Math.min(1, -(a.x * dx + a.y * dy) / len2)) : 0;
+      const d = Math.hypot(a.x + u * dx, a.y + u * dy);
+      if (!best || d < best.d) best = { i, u, d };
+    }
+    if (best.d > lim) return { solid: pts, dashed: [[pos.lat, pos.lon], pts[0]] };
+    const p0 = pts[best.i], p1 = pts[best.i + 1];
+    const proj = [p0[0] + (p1[0] - p0[0]) * best.u, p0[1] + (p1[1] - p0[1]) * best.u];
+    return { solid: [proj].concat(pts.slice(best.i + 1)), dashed: null };
+  }
+
+  // ───────────────────────── 횡단보도를 건넜는지 (GPS) ─────────────────────────
+
+  /**
+   * GPS 위치로 "이 횡단보도를 건넜는지" 판단합니다.
+   * cw.axis: 건너는 방향. "ew" = 동-서로 건넘(강서로 횡단), "ns" = 남-북으로 건넘(옆길 횡단)
+   * 횡단보도 근처 띠(옆으로 ±25m) 안에서, 한쪽 끝(길이의 1/4 이상 떨어진 곳)에서
+   * 반대쪽 끝으로 넘어가면 건넌 것으로 봅니다.
+   * track: 이전 상태({side}), 처음엔 {}. @returns { side, crossed }
+   */
+  function updateCrossingTrack(track, cw, pos, bandM) {
+    const band = bandM || 25;
+    const { x, y } = localXY(pos.lat, pos.lon, cw.lat, cw.lon);
+    const along = cw.axis === "ns" ? y : x;
+    const perp = cw.axis === "ns" ? x : y;
+    const edge = Math.max(4, Math.min(10, (Number(cw.length_m) || 20) / 4));
+    let side = 0;
+    if (Math.abs(perp) <= band) side = along >= edge ? 1 : along <= -edge ? -1 : 0;
+    const prevSide = track && track.side ? track.side : 0;
+    if (Math.abs(perp) > band * 2) return { side: 0, crossed: false }; // 멀리 벗어나면 초기화
+    if (side !== 0 && prevSide !== 0 && side !== prevSide) return { side, crossed: true };
+    return { side: side !== 0 ? side : prevSide, crossed: false };
+  }
+
+  // ───────────────────────── 제자리에 있는지 (실시간 요청 쉬기) ─────────────────────────
+
+  /**
+   * 위치 기록 정리: windowMs(5분)보다 오래된 것은 버리되, 기간을 덮는지 알 수 있게 가장 최근의 오래된 1개는 남김.
+   * samples: [{ t, lat, lon }] (시간순)
+   */
+  function pruneSamples(samples, nowMs, windowMs) {
+    const w = windowMs || 300000;
+    const cut = nowMs - w;
+    let firstIn = samples.findIndex((s) => s.t >= cut);
+    if (firstIn === -1) firstIn = samples.length;
+    return samples.slice(Math.max(0, firstIn - 1));
+  }
+
+  /**
+   * windowMs(5분) 동안 radiusM(30m) 안에서만 있었으면 true.
+   * 기록이 5분을 덮지 못하면(아직 5분 안 지남) false. 최근 위치에서 30m 넘게 벗어난 점이 있으면 false
+   * → 다시 움직이는 순간 바로 false 가 되어 호출이 다시 시작됩니다.
+   * 휴대폰은 움직이지 않으면 새 위치를 안 줄 수도 있으므로, 5분 넘게 새 위치가 없어도 "제자리"로 봅니다.
+   */
+  function isStationary(samples, nowMs, opts) {
+    const w = (opts && opts.windowMs) || 300000;
+    const r = (opts && opts.radiusM) || 30;
+    const kept = pruneSamples(samples || [], nowMs, w);
+    if (kept.length < 1 || kept[0].t > nowMs - w) return false;
+    const last = kept[kept.length - 1];
+    return kept.every((s) => haversineMeters(s.lat, s.lon, last.lat, last.lon) <= r);
+  }
+
+  // ───────────────────────── 지도 말풍선 자리 (화면 픽셀) ─────────────────────────
+
+  const BUBBLE_SIDES = ["e", "w", "ne", "nw", "se", "sw", "n", "s"];
+
+  /** 기준점 (x, y) 의 side 쪽에 놓은 w×h 말풍선의 왼쪽 위 (extra 만큼 더 떨어뜨림) */
+  function bubbleRect(x, y, w, h, side, extra) {
+    const g = 8 + (extra || 0);
+    switch (side) {
+      case "w": return { left: x - g - w, top: y - h / 2 };
+      case "ne": return { left: x + g, top: y - g - h };
+      case "nw": return { left: x - g - w, top: y - g - h };
+      case "se": return { left: x + g, top: y + g };
+      case "sw": return { left: x - g - w, top: y + g };
+      case "n": return { left: x - w / 2, top: y - g - h };
+      case "s": return { left: x - w / 2, top: y + g };
+      default: return { left: x + g, top: y - h / 2 }; // "e"
+    }
+  }
+
+  function rectsOverlap(a, b, pad) {
+    const p = pad || 0;
+    return a.left < b.left + b.w + p && b.left < a.left + a.w + p && a.top < b.top + b.h + p && b.top < a.top + a.h + p;
+  }
+
+  /**
+   * 지도 말풍선이 서로(그리고 신호 표시와) 겹치지 않게 놓을 자리를 고릅니다.
+   * items: [{ id, x, y, w, h, side }] — (x, y) = 기준점, side = 먼저 해 볼 방향. 앞에 있는 것부터 자리를 잡음
+   * obstacles: [{ left, top, w, h }] — 피해야 할 것(신호 표시 등)
+   * @returns { id: { left, top, side } } — 말풍선 왼쪽 위 (화면 좌표)
+   */
+  function placeBubbles(items, obstacles, opts) {
+    const o = opts || {};
+    const pad = o.pad == null ? 3 : o.pad;
+    const placed = (obstacles || []).map((r) => ({ ...r }));
+    const out = {};
+    for (const it of items) {
+      const sides = [it.side || "e"].concat(BUBBLE_SIDES.filter((x) => x !== it.side));
+      let pick = null;
+      for (const extra of [0, 24, 52, 84, 120]) {
+        for (const side of sides) {
+          const r = Object.assign(bubbleRect(it.x, it.y, it.w, it.h, side, extra), { w: it.w, h: it.h });
+          if (!placed.some((q) => rectsOverlap(r, q, pad))) { pick = { ...r, side }; break; }
+        }
+        if (pick) break;
+      }
+      if (!pick) pick = Object.assign(bubbleRect(it.x, it.y, it.w, it.h, it.side), { w: it.w, h: it.h, side: it.side });
+      placed.push(pick);
+      out[it.id] = { left: pick.left, top: pick.top, side: pick.side };
+    }
+    return out;
+  }
+
+  Object.assign(C, {
+    haversineMeters, gpsNearRoute, pathFromPosition, updateCrossingTrack,
+    pruneSamples, isStationary, rectsOverlap, placeBubbles,
+  });
+})(typeof window !== "undefined" ? window : globalThis);

@@ -1,6 +1,6 @@
 /*
  * GreenWalk 테스트 모음. test.html 이 불러서 실행합니다.
- * runGreenWalkTests(C = GreenWalkCalc, T = GreenWalkTData, CFG = GREENWALK_CONFIG, check)
+ * runGreenWalkTests(C = GreenWalkCalc(geo·signal·route·guide.js), T = GreenWalkTData, CFG = GREENWALK_CONFIG, check)
  * 실제 네트워크 호출은 하지 않습니다(T-Data 응답은 가짜 데이터).
  */
 (function (root) {
@@ -10,55 +10,40 @@
     const near = (a, b, eps = 1e-6) => Math.abs(a - b) < eps;
     const J = (x) => JSON.stringify(x);
 
-    // ── 테스트용 신호표 (실제 파일과 같은 구조) ──
-    const table = {
-      crosswalks: [
-        { id: 1, directions: {
-          // 07시: 100초 주기, 0초에 초록 시작, 20초 유지 / 08시: 위상 50
-          X: { "07": { cycle_sec: 100, green_sec: 20, phase_sec: 0 },
-               "08": { cycle_sec: 100, green_sec: 20, phase_sec: 50 } } } },
-        { id: 2, directions: {
-          Y: { "05": { cycle_sec: 150, green_sec: 36, phase_sec: 105.7 },
-               "13": { cycle_sec: 150, green_sec: 36, phase_sec: 95.7 } } } },
-        { id: 3, directions: {
-          Z: { "10": { cycle_sec: 100, green_sec: 5, phase_sec: 0 } } } },
-        { id: 4, directions: {
-          T: { "08": { cycle_sec: 100, green_sec: 30, phase_sec: 0 },
-               "10": { cycle_sec: 100, green_sec: 30, phase_sec: 0 } } } },
-        // 횡단보도 2개 연결 테스트용
-        { id: 10, directions: { A: { "07": { cycle_sec: 100, green_sec: 30, phase_sec: 0 } } } },
-        { id: 11, directions: { B: { "07": { cycle_sec: 100, green_sec: 30, phase_sec: 50 } } } },
-        // 사거리 순서 비교 테스트용 (같은 교차로 20, 방향 4개)
-        { id: 20, directions: {
-          N: { "07": { cycle_sec: 100, green_sec: 30, phase_sec: 0 } },
-          E: { "07": { cycle_sec: 100, green_sec: 30, phase_sec: 50 } },
-          W: { "07": { cycle_sec: 100, green_sec: 30, phase_sec: 0 } },
-          S: { "07": { cycle_sec: 100, green_sec: 30, phase_sec: 15 } } } },
-      ],
-    };
+    // ── 테스트용 신호표 (signal_table.json v3 과 같은 구조) ──
+    // v3({ 교차로: { 방향: { "07": 신호 값 } } }) → 평일 07:00–08:00 구간, "all" → 하루 전체 구간
+    const P = (cycle_sec, green_sec, phase_sec) => ({ cycle_sec, green_sec, phase_sec });
+    const v3 = (spec) => ({ version: 3, crosswalks: Object.entries(spec).map(([id, dirs]) => ({ id: Number(id),
+      directions: Object.fromEntries(Object.entries(dirs).map(([dir, hours]) => [dir, { actuated: false, schedules: {
+        weekday: Object.entries(hours).map(([h, p]) => Object.assign(h === "all" ? { from_sec: 0, to_sec: 86400 }
+          : { from_sec: Number(h) * 3600, to_sec: (Number(h) + 1) * 3600 }, p)),
+        saturday: [], sunday: [] } }])) })) });
+    const table = v3({
+      1: { X: { "07": P(100, 20, 0), "08": P(100, 20, 50) } },   // 07시: 100초 주기, 0초에 초록 시작, 20초 유지 / 08시: 위상 50
+      3: { Z: { all: P(100, 5, 0) } },                            // 초록불이 늘 짧음
+      // 횡단보도 2개 연결 테스트용
+      10: { A: { "07": P(100, 30, 0) } },
+      11: { B: { "07": P(100, 30, 50) } },
+      // 사거리 순서 비교 테스트용 (같은 교차로 20, 방향 4개)
+      20: { N: { "07": P(100, 30, 0) }, E: { "07": P(100, 30, 50) }, W: { "07": P(100, 30, 0) }, S: { "07": P(100, 30, 15) } },
+    });
     const H7 = 7 * 3600, H8 = 8 * 3600;
+    // 신호 모델·건너기·경로 계산 도우미 (평일 표)
+    const MF = (tbl) => (id, dir) => C.makeSignalModel(tbl, id, dir);
+    const cross = (id, dir, arrive, crossSec, marginSec) =>
+      C.crossingWithModel(C.makeSignalModel(table, id, dir), arrive, crossSec + (marginSec || 0));
+    const CR = (rt, tbl, v, t, o) => C.computeRoute(rt, v, t, Object.assign({ modelFor: MF(tbl) }, o));
+    const ALL = (rts, tbl, v, t, o) => C.sortResults(rts.map((rt) => CR(rt, tbl, v, t, o)));
 
     // ════════════════ 1번째 버전 테스트 (그대로 유지) ════════════════
     check("mod 음수", C.mod(-10, 150) === 140, C.mod(-10, 150));
     check("KST 자정 = UTC 15시", near(C.kstSecondsOfDay(new Date(Date.UTC(2026, 0, 1, 15, 0, 0))), 0));
     check("KST 09:30", near(C.kstSecondsOfDay(new Date(Date.UTC(2026, 0, 1, 0, 30, 0))), 9.5 * 3600));
-    check("formatClock", C.formatClock(3661) === "01:01:01", C.formatClock(3661));
-    check("formatClock 자정 넘김", C.formatClock(86400 + 60) === "00:01:00", C.formatClock(86460));
     check("formatDuration", C.formatDuration(125) === "2분 5초" && C.formatDuration(40) === "40초" && C.formatDuration(120) === "2분");
     check("km/h - m/s", near(C.kmhToMps(3.6), 1) && near(C.mpsToKmh(1), 3.6));
     const deg = C.haversineMeters(37, 127, 38, 127);
     check("하버사인 위도 1도 ≈ 111km", deg > 110000 && deg < 112500, deg);
     check("평균 속도", near(C.averageSpeed([1, 1.2, 1.4]), 1.2));
-
-    let p = C.getSignalParams(table, 1, "X", 7);
-    check("시간대 정확히 있음 → 추정 아님", p && !p.estimated && p.params.phase_sec === 0);
-    p = C.getSignalParams(table, 2, "Y", 9);
-    check("가장 가까운 시간대 (9시 → 5시/13시 동률이면 이른 5시)", p.estimated && p.hourUsed === 5, J(p));
-    p = C.getSignalParams(table, 2, "Y", 12);
-    check("가장 가까운 시간대 (12시 → 13시)", p.estimated && p.hourUsed === 13);
-    p = C.getSignalParams(table, 2, "Y", 23);
-    check("자정 넘어 가까운 시간대 (23시 → 5시)", p.hourUsed === 5, J(p));
-    check("없는 횡단보도/방향 → null", C.getSignalParams(table, 999, "X", 7) === null && C.getSignalParams(table, 1, "NO", 7) === null);
 
     const yp = { cycle_sec: 150, green_sec: 36, phase_sec: 105.7 };
     let st = C.signalStateAt(yp, 105.7);
@@ -70,45 +55,45 @@
     st = C.signalStateAt(yp, 105.7 - 150 + 10);
     check("이전 주기의 초록 (음수 방향)", st.isGreen && near(st.remaining, 26));
 
-    let r = C.findCrossing(table, 1, "X", H7 + 5, 10);
+    let r = cross(1, "X", H7 + 5, 10);
     check("초록 남은 시간 충분 → 대기 0", r.ok && near(r.wait, 0) && !r.missedShortGreen, J(r));
-    r = C.findCrossing(table, 1, "X", H7 + 15, 10);
+    r = cross(1, "X", H7 + 15, 10);
     check("초록 남았지만 부족 → 다음 초록까지 대기(85초)", r.ok && near(r.wait, 85) && r.missedShortGreen, J(r));
-    r = C.findCrossing(table, 1, "X", H7 + 10, 10);
+    r = cross(1, "X", H7 + 10, 10);
     check("남은 초록 = 필요 시간 → 바로 건넘", r.ok && near(r.wait, 0));
-    r = C.findCrossing(table, 1, "X", H7 + 30, 10);
+    r = cross(1, "X", H7, 10);
+    check("건너기 계산: 실시간 없으면 신호표(예상)", r.ok && near(r.crossStart, H7) && r.source === "table");
+    r = cross(1, "X", H7 + 30, 10);
     check("빨간불 → 다음 초록까지 대기(70초)", r.ok && near(r.wait, 70) && !r.missedShortGreen && !r.arrivalState.isGreen);
-    r = C.findCrossing(table, 1, "X", H7 + 3590, 10);
+    r = cross(1, "X", H7 + 3590, 10);
     check("정시를 넘기면 새 시간대 신호로 계산 (08:00:50 건넘)", r.ok && near(r.crossStart, H8 + 50) && near(r.wait, 60), J(r));
-    r = C.findCrossing(table, 3, "Z", 10 * 3600, 10);
+    r = cross(3, "Z", 10 * 3600, 10);
     check("초록불이 항상 짧으면 계산 실패(뛰라고 하지 않음)", !r.ok, J(r));
-    r = C.findCrossing(table, 4, "T", 9 * 3600 + 50, 10);
-    check("데이터 없는 시간대 → 추정 표시", r.ok && r.estimated);
 
     const route = { id: "R", name: "테스트", segments: [
       { type: "walk", label: "집→횡단", distance_m: 100 },
       { type: "crosswalk", label: "횡단", crosswalk_id: 1, direction: "X", length_m: 10 },
       { type: "walk", label: "횡단→교회", distance_m: 50 },
     ] };
-    let rr = C.computeRoute(route, table, 1, H7);
+    let rr = CR(route, table, 1, H7);
     check("경로: 도착 순간 초록 시작 → 대기 0, 총 160초", rr.ok && near(rr.totalWait, 0) && near(rr.totalSec, 160), J(rr));
-    rr = C.computeRoute(route, table, 1, H7 + 30);
+    rr = CR(route, table, 1, H7 + 30);
     check("경로: 빨간불 대기 70초, 총 230초", rr.ok && near(rr.totalWait, 70) && near(rr.totalSec, 230), J(rr));
     check("경로: 횡단보도 도착 시각", near(rr.steps[1].arrive, H7 + 130) && near(rr.steps[1].crossStart, H7 + 200));
 
     const broken = { id: "B", name: "빈 거리", segments: [{ type: "walk", label: "집→?", distance_m: null }] };
-    check("거리 빈 값 → 오류", !C.computeRoute(broken, table, 1, H7).ok);
+    check("거리 빈 값 → 오류", !CR(broken, table, 1, H7).ok);
 
     const fast = { id: "F", name: "짧은 길", segments: [{ type: "walk", label: "직진", distance_m: 100 }] };
-    const all = C.computeAllRoutes([broken, route, fast], table, 1, H7);
+    const all = ALL([broken, route, fast], table, 1, H7);
     check("정렬: 빠른 경로 먼저, 실패 경로 맨 뒤",
       all[0].route.id === "F" && all[1].route.id === "R" && all[2].route.id === "B",
       all.map((x) => x.route.id).join(","));
 
     // ════════════════ 2번째 버전: 여유 시간 5초 ════════════════
-    r = C.findCrossing(table, 1, "X", H7 + 5, 10, { marginSec: 5 });       // 남은 15 ≥ 10+5
+    r = cross(1, "X", H7 + 5, 10, 5);       // 남은 15 ≥ 10+5
     check("여유 5초: 남은 15초 = 10+5 → 바로 건넘", r.ok && near(r.wait, 0), J(r));
-    r = C.findCrossing(table, 1, "X", H7 + 6, 10, { marginSec: 5 });       // 남은 14 < 15
+    r = cross(1, "X", H7 + 6, 10, 5);       // 남은 14 < 15
     check("여유 5초: 남은 14초 < 10+5 → 다음 초록(94초 대기)", r.ok && near(r.wait, 94) && r.missedShortGreen, J(r));
 
     // ════════════════ 횡단보도 2개 연결 계산 ════════════════
@@ -119,12 +104,12 @@
       { type: "crosswalk", key: "b", label: "②", crosswalk_id: 11, direction: "B", length_m: 10 },
       { type: "walk", label: "②→교회", distance_m: 30 },
     ] };
-    rr = C.computeRoute(chain, table, 1, H7, { marginSec: 5 });
+    rr = CR(chain, table, 1, H7, { marginSec: 5 });
     // ① 07:01:40 도착 초록 시작 → 바로, ② 07:02:10 도착(위상 50 → 빨간불) → 07:02:30 까지 20초 대기
     check("2개 연결: ① 바로, ② 20초 대기, 총 190초",
       rr.ok && near(rr.steps[1].wait, 0) && near(rr.steps[3].arrive, H7 + 130) &&
       near(rr.steps[3].wait, 20) && near(rr.totalSec, 190) && near(rr.totalWait, 20), J(rr));
-    rr = C.computeRoute(chain, table, 1, H7 + 80, { marginSec: 5 });
+    rr = CR(chain, table, 1, H7 + 80, { marginSec: 5 });
     // ① 07:03:00 도착 빨간불 → 20초 대기 → 07:03:20 건넘 → ② 도착 07:03:50 (대기 반영)
     check("2개 연결: 첫 번째 대기 시간이 두 번째 도착 시각에 반영됨",
       rr.ok && near(rr.steps[1].wait, 20) && near(rr.steps[3].arrive, H7 + 230) &&
@@ -159,28 +144,12 @@
     catch (e) { threw = true; }
     check("resolveRoutes: 없는 횡단보도 → 오류", threw);
 
-    const tres = C.computeAllRoutes(troutes, table, 1, H7, { marginSec: 5 });
+    const tres = ALL(troutes, table, 1, H7, { marginSec: 5 });
     // B-1: 북 07:01:40 바로 → 동 07:02:00 도착(빨간불) → 07:02:30 → 교회 07:03:30
     // B-2: 서 07:01:40 바로 → 남 07:02:00 도착(초록 25초 남음) → 바로 → 교회 07:03:00
     check("순서 비교: B-2(서쪽 옆길 먼저)가 30초 빠름 → 먼저 정렬",
       tres[0].route.id === "B-2" && near(tres[0].arriveSod, H7 + 180) && near(tres[1].arriveSod, H7 + 210),
       tres.map((x) => `${x.route.id}@${x.arriveSod - H7}`).join(","));
-    const cmp = C.compareOrders(tres, ["B-1", "B-2"]);
-    check("compareOrders: faster=B-2, 30초 차이", cmp && cmp.faster.route.id === "B-2" && near(cmp.diffSec, 30) && !cmp.same, J(cmp && { f: cmp.faster.route.id, d: cmp.diffSec }));
-    const sent = C.orderCompareSentence(cmp, "우장산역 사거리");
-    check("순서 문장: 서쪽 옆길 → 남쪽 강서로, 30초",
-      sent.includes("우장산역 사거리") && sent.includes("서쪽 옆길 → 남쪽 강서로") && sent.includes("30초") && sent.includes("북쪽 강서로부터"), sent);
-    check("orderSentence: 화살표 순서", C.orderSentence(tres[0]) === "서쪽 옆길 → 남쪽 강서로 순서로 건너세요.", C.orderSentence(tres[0]));
-    const tres2 = C.computeAllRoutes(troutes, table, 1, H7 + 1000, { marginSec: 5 });
-    const cmp2 = C.compareOrders(tres2, ["B-1", "B-2"]);
-    check("compareOrders: 한쪽 경로가 없으면 null", C.compareOrders([tres[0]], ["B-1", "B-2"]) === null);
-    check("compareOrders: 차이 3초 미만이면 '비슷'", (function () {
-      const fake = [{ ok: true, route: { id: "B-1" }, arriveSod: 100, steps: [] },
-                    { ok: true, route: { id: "B-2" }, arriveSod: 101, steps: [] }];
-      const c = C.compareOrders(fake, ["B-1", "B-2"]);
-      return c.same && C.orderCompareSentence(c, "사거리").includes("비슷");
-    })());
-    check("compareOrders: 다른 시각에도 계산됨", !!cmp2);
 
     // ════════════════ 남은 경로 (GPS 진행) ════════════════
     const b2 = troutes[1], b1 = troutes[0];
@@ -220,7 +189,7 @@
       C.signalIdsToPoll(six, null, false).length === 5, C.signalIdsToPoll(six, null, false).join(","));
     check("요청 교차로: 걷는 중엔 6개 경로여도 다음 횡단보도 하나", C.signalIdsToPoll(six, six[0], true).join(",") === "3162");
     // 테스트 경로로: 서쪽 옆길(w)을 건넌 뒤에는 B-1 이 빠지고 B-2 의 남은 횡단보도(교차로 20)만
-    const afterW = C.computeAllRoutes(
+    const afterW = ALL(
       troutes.map((rt) => C.remainingRoute(rt, ["w"], null, tcfg.church)).filter((x) => !x.invalid).map((x) => x.route),
       table, 1, H7, { marginSec: 5 });
     check("요청 교차로: 건넌 뒤에는 남은 횡단보도만", C.signalIdsToPoll(afterW, afterW[0], false).join(",") === "20");
@@ -291,11 +260,9 @@
     check("힌트: 구간 밖이면 가장 가까운 구간 값 (09:20 → 08:00–09:00 구간 120초)",
       C.scheduleHint(stable, 30, "P", "weekday", 9 * 3600 + 1200).cycle_sec === 120 &&
       C.scheduleHint(stable, 30, "P", "sunday", H7).cycle_sec === 100);
-    check("예전 시간 단위 표 함수는 v3 키(actuated, schedules)를 시간대로 보지 않음",
-      C.getSignalParams(stable, 30, "P", 7) === null);
     check("KST 요일: 2026-11-30 07:00 KST = 월요일", C.kstDow(Date.UTC(2026, 10, 29, 22, 0)) === "mon" &&
       C.kstDow(Date.UTC(2026, 11, 5, 15, 0)) === "sun");
-    let sm1 = C.makeSignalModel(stable, 30, "P", null, { strict: true, dow: "mon" });
+    let sm1 = C.makeSignalModel(stable, 30, "P", { dow: "mon" });
     let st1 = sm1.stateAt(H7 + 10);
     check("엄격: 그 요일·시간대 기록 있음 → 숫자 + 예상(신호표)", st1.source === "table" && st1.reliable && st1.isGreen && near(st1.remaining, 20), J(st1));
     check("엄격: 구간 끝(08:00)에서 다시 계산하도록 until = 구간 끝", near(sm1.paramsAt(H7 + 10).until, H8));
@@ -305,32 +272,24 @@
     check("구간 밖(09:00~10:00 빈 시간) → 정보 없음 (가까운 구간으로 대신하지 않음)", st1.source === "none" && !st1.reliable, J(st1));
     check("구간 밖: 다음 구간 시작(10:00)에서 다시 계산", near(sm1.paramsAt(9 * 3600 + 10).until, 10 * 3600) &&
       sm1.stateAt(10 * 3600 + 5).source === "table");
-    sm1 = C.makeSignalModel(stable, 30, "P", null, { strict: true, dow: "sat" });
+    sm1 = C.makeSignalModel(stable, 30, "P", { dow: "sat" });
     st1 = sm1.stateAt(H7 + 55);
     check("토요일 → saturday 표 (위상 50, 55초 → 초록 25초 남음)", st1.source === "table" && st1.isGreen && near(st1.remaining, 25), J(st1));
-    sm1 = C.makeSignalModel(stable, 30, "P", null, { strict: true, dow: "sun" });
+    sm1 = C.makeSignalModel(stable, 30, "P", { dow: "sun" });
     check("일요일 → sunday 표 (구간 없음 → 정보 없음)", sm1.stateAt(H7 + 10).source === "none");
-    sm1 = C.makeSignalModel(stable, 30, "P", null, { strict: true, dayType: "saturday" });
+    sm1 = C.makeSignalModel(stable, 30, "P", { dayType: "saturday" });
     check("요일 종류를 직접 줘도 됨 (dayType)", sm1.stateAt(H7 + 55).source === "table");
-    sm1 = C.makeSignalModel(stable, 30, "P", null, { strict: true, dow: "mon", actuated: true });
-    check("엄격: 감응식 → 정보 없음", sm1.stateAt(H7 + 10).source === "none");
-    sm1 = C.makeSignalModel(stable, 31, "Q", null, { strict: true, dow: "mon" });
+    sm1 = C.makeSignalModel(stable, 31, "Q", { dow: "mon" });
     check("actuated: 신호표에 감응식 표시 → 구간이 있어도 신호표 예측 안 씀 → 정보 없음",
       sm1.stateAt(H7 + 10).source === "none" && !sm1.stateAt(H7 + 10).reliable);
-    sm1 = C.makeSignalModel(stable, 30, "P", null, { strict: true, dow: "mon",
-      history: (h) => (h === 7 ? { cycle_sec: 100, green_sec: 30, phase_sec: 50 } : null) });
-    st1 = sm1.stateAt(H7 + 55);
-    check("엄격: 내 관측 기록이 신호표보다 먼저", st1.source === "history" && st1.isGreen && near(st1.remaining, 25), J(st1));
-    sm1 = C.makeSignalModel(stable, 30, "P", null, { strict: true, dow: "mon", history: () => ({ actuated: true }) });
-    check("엄격: 기록에 감응식 표시 → 정보 없음", sm1.stateAt(H7 + 10).source === "none");
     check("평균 대기: 주기 150·초록 30 → 48초", near(C.expectedWait({ cycle_sec: 150, green_sec: 30 }), 48));
     const noTab = { crosswalks: [] };
     const routeNone = { id: "N", name: "정보 없음 경로", segments: [
       { type: "walk", label: "출발→횡단", distance_m: 100 },
       { type: "crosswalk", label: "횡단", crosswalk_id: 99, direction: "Q", length_m: 10 },
       { type: "walk", label: "→교회", distance_m: 50 }] };
-    const mfNone = (id, dir) => C.makeSignalModel(noTab, id, dir, null, { strict: true, dow: "mon" });
-    rr = C.computeRoute(routeNone, noTab, 1, H7, { marginSec: 5, modelFor: mfNone });
+    const mfNone = (id, dir) => C.makeSignalModel(noTab, id, dir, { dow: "mon" });
+    rr = CR(routeNone, noTab, 1, H7, { marginSec: 5, modelFor: mfNone });
     check("정보 없음: 경로는 평균 대기(48초)로 어림, unreliable 표시",
       rr.ok && rr.unreliable && rr.steps[1].unreliable && rr.steps[1].source === "none" && near(rr.steps[1].wait, 48) && near(rr.totalSec, 208), J(rr.steps[1]));
     // ── 경로 비교: 신호 정보 없는 횡단보도는 최악 대기(주기 − 초록, 모르면 120초)로 ──
@@ -340,43 +299,40 @@
     check("정보 없음 경로: 화면 도착은 평균(208초), 비교용은 최악 대기 120초 → 280초",
       near(rr.arriveSod, H7 + 208) && near(rr.worstArriveSod, H7 + 280) && near(rr.compareSod, H7 + 280) &&
       near(rr.steps[1].wait, 48), J({ a: rr.arriveSod - H7, w: rr.worstArriveSod - H7 }));
-    const mfMix = (id, dir) => C.makeSignalModel(id === 99 ? noTab : stable, id, dir, null, { strict: true, dow: "mon" });
+    const mfMix = (id, dir) => C.makeSignalModel(id === 99 ? noTab : stable, id, dir, { dow: "mon" });
     const routeOk = (walk2) => ({ id: "OK", name: "정보 있는 경로", segments: [
       { type: "walk", label: "출발→횡단", distance_m: 100 },
       { type: "crosswalk", label: "횡단", crosswalk_id: 30, direction: "P", length_m: 10 },
       { type: "walk", label: "→교회", distance_m: walk2 }] });
-    let rOk = C.computeRoute(routeOk(140), stable, 1, H7, { marginSec: 5, modelFor: mfMix });
-    let rNo = C.computeRoute(routeNone, noTab, 1, H7, { marginSec: 5, modelFor: mfMix });
+    let rOk = CR(routeOk(140), stable, 1, H7, { marginSec: 5, modelFor: mfMix });
+    let rNo = CR(routeNone, noTab, 1, H7, { marginSec: 5, modelFor: mfMix });
     check("정보 있는 경로는 비교 시각 = 도착 시각", rOk.ok && !rOk.unreliable && near(rOk.compareSod, rOk.arriveSod) &&
       near(rOk.arriveSod, H7 + 250), J({ a: rOk.arriveSod - H7 }));
     let sorted = C.sortResults([rNo, rOk]);
     check("비교: 평균으로는 정보 없음 경로(208초)가 빠르지만 최악(280초)이면 정보 있는 경로(250초)를 추천",
       sorted[0].route.id === "OK" && rNo.arriveSod < rOk.arriveSod, sorted.map((r) => r.route.id).join());
-    rOk = C.computeRoute(routeOk(190), stable, 1, H7, { marginSec: 5, modelFor: mfMix });   // 300초
+    rOk = CR(routeOk(190), stable, 1, H7, { marginSec: 5, modelFor: mfMix });   // 300초
     sorted = C.sortResults([rOk, rNo]);
     check("비교: 최악 대기로도(280초) 가장 빠르면 정보 없음 경로를 추천 (unreliable 표시 유지)",
       sorted[0].route.id === "N" && sorted[0].unreliable, sorted.map((r) => r.route.id).join());
-    const mfAct = (id, dir) => C.makeSignalModel(stable, id, dir, null, { strict: true, dow: "mon" });
+    const mfAct = (id, dir) => C.makeSignalModel(stable, id, dir, { dow: "mon" });
     const routeAct = { id: "Q", name: "감응식 경로", segments: [
       { type: "walk", label: "출발→횡단", distance_m: 100 },
       { type: "crosswalk", label: "횡단", crosswalk_id: 31, direction: "Q", length_m: 10 },
       { type: "walk", label: "→교회", distance_m: 50 }] };
-    const rAct = C.computeRoute(routeAct, stable, 1, H7, { marginSec: 5, modelFor: mfAct });
+    const rAct = CR(routeAct, stable, 1, H7, { marginSec: 5, modelFor: mfAct });
     check("감응식(신호표 구간 주기 100·초록 30): 최악 대기 70초 → 비교 230초, 화면은 평균 24.5초 → 184.5초",
       rAct.unreliable && near(rAct.worstArriveSod, H7 + 230) && near(rAct.arriveSod, H7 + 184.5),
       J({ a: rAct.arriveSod - H7, w: rAct.worstArriveSod - H7 }));
-    const cmpW = C.compareOrders([rOk, rNo], ["OK", "N"]);
-    check("순서 비교 문장도 최악 대기 기준 (280 vs 300 → 정보 없음 경로가 20초 빠름)",
-      cmpW && cmpW.faster.route.id === "N" && near(cmpW.diffSec, 20), J(cmpW && cmpW.diffSec));
 
     let gB = C.speedGuidance({ model: mfNone(99, "Q"), nowSod: H7, distance_m: 50, length_m: 10,
       normalMps: 1, fastMps: 1.5, marginSec: 5 });
     check("정보 없음: 빨리/천천히 안내 안 함 → '신호 정보 없음 – 신호 보고 건너세요'",
       gB.kind === "noinfo" && gB.text === "신호 정보 없음 – 신호 보고 건너세요" && gB.tone === "gray", J(gB));
-    gB = C.speedGuidance({ model: C.makeSignalModel(stable, 30, "P", null, { strict: true, dow: "mon" }),
+    gB = C.speedGuidance({ model: C.makeSignalModel(stable, 30, "P", { dow: "mon" }),
       nowSod: 8 * 3600 + 3590, distance_m: 100, length_m: 5, normalMps: 1, fastMps: 1.5, marginSec: 5 });
     check("정보 없음: 도착 시점(09:01)이 기록 없는 시간대면 안내 안 함", gB.kind === "noinfo", J(gB));
-    gB = C.speedGuidance({ model: C.makeSignalModel(stable, 30, "P", null, { strict: true, dow: "mon" }),
+    gB = C.speedGuidance({ model: C.makeSignalModel(stable, 30, "P", { dow: "mon" }),
       nowSod: H7 + 10, distance_m: 5, length_m: 5, normalMps: 1, fastMps: 1.5, marginSec: 5 });
     check("기록 있는 시간대는 안내함 (그대로 가세요)", gB.kind === "keep", J(gB));
 
@@ -400,8 +356,6 @@
     let tk = C.updateTrack(null, red(0, 10), base100);
     check("기준점 만들기: 첫 관측 → created, 기준 = 다음 초록 시작",
       tk.lastResult === "created" && tk.anchor.ref === T0 + 10000 && tk.anchor.cycle === 100 && tk.streak === 0, J(tk.anchor));
-    check("기준점 예측: 기준 + 주기 × n (10초 + 100×3 + 5초 → 초록 25초 남음)",
-      (function () { const p = C.predictAnchor(tk.anchor, T0 + (10 + 300 + 5) * 1000); return p.isGreen && near(p.remaining, 25); })());
     const same = C.updateTrack(tk, red(0, 10), base100);
     check("같은 관측(같은 시각)이 또 오면 무시 (검증 수 안 늘어남)", same.streak === 0 && same.lastResult === "created");
     tk = C.updateTrack(tk, red(60, 51), base100);       // 다음 초록 111초: 기준(10 + 100) 과 1초 차이
@@ -426,12 +380,12 @@
     // 이어서 계산 (chain)
     let ch = C.chainFromTrack(tk, T0 + 165000, sodOf(T0 + 165000), { freshSec: 20 });
     check("이어서 계산: 마지막 관측 5초 전 → 실시간", ch && ch.fresh && near(ch.ageSec, 5), J(ch));
-    let chm = C.makeSignalModel(stable, 30, "P", null, { strict: true, dow: "mon", chain: ch });
+    let chm = C.makeSignalModel(stable, 30, "P", { dow: "mon", chain: ch });
     st1 = chm.stateAt(sodOf(T0 + 165000));            // 212초 초록 시작까지 47초
     check("실시간 모델: 다음 초록까지 47초", st1.source === "live" && !st1.isGreen && near(st1.nextGreenStart - sodOf(T0 + 165000), 47), J(st1));
     const later = T0 + (160 + 300) * 1000;            // 마지막 확인 5분 뒤 (실시간 끊김)
     ch = C.chainFromTrack(tk, later, sodOf(later), { freshSec: 20 });
-    chm = C.makeSignalModel(stable, 30, "P", null, { strict: true, dow: "mon", chain: ch });
+    chm = C.makeSignalModel(stable, 30, "P", { dow: "mon", chain: ch });
     st1 = chm.stateAt(sodOf(later));                  // 460초: 초록 시작 414(=10+101×4), 33초 → 447 끝 → 빨간불, 다음 515
     check("끊긴 뒤 이어서 계산(5분 전 기준): 기준 + 주기 × n", st1.source === "chain" && near(st1.baseAgeSec, 300) &&
       !st1.isGreen && near(st1.nextGreenStart - sodOf(later), 55), J(st1));
@@ -453,58 +407,28 @@
       C.segmentEndAfter(stable, 30, "P", "weekday", 9.5 * 3600) === 10 * 3600 &&
       C.segmentEndAfter(stable, 30, "P", "weekday", 11.5 * 3600) === null);
 
-    // 감응식
-    let tka = null;
-    for (const [ts, rem] of [[0, 10], [60, 50], [150, 75], [250, 67]]) {  // 시작 10, 110, 225, 317 → 간격 100, 115, 92
-      tka = C.updateTrack(tka, red(ts, rem), null);
-    }
-    check("감응식: 주기가 들쭉날쭉(100·115·92초) 또는 기준점이 자꾸 어긋남 → 이어서 계산 안 함 (20초 지나면 없음)",
-      tka.actuated && C.chainFromTrack(tka, T0 + 275000, sodOf(T0 + 275000), {}) === null, J({ s: tka.starts.map((x) => (x - T0) / 1000), a: tka.actuated }));
-    ch = C.chainFromTrack(tka, T0 + 260000, sodOf(T0 + 260000), {});
-    check("감응식: 20초 이내 마지막 관측은 실시간으로 씀 (다음 초록 317초 → 57초 뒤)",
-      ch && ch.fresh && ch.liveOnly && near(ch.untilSod, sodOf(T0 + 318000)) &&
-      near(C.signalStateAt(ch.params, sodOf(T0 + 260000)).nextGreenStart, sodOf(T0 + 317000)), J(ch));
-    // 신호표 actuated 방향(31 Q): 실시간만, 이어서 계산 안 함
+    // 감응식 = 신호표 actuated 방향(31 Q): 실시간만, 이어서 계산 안 함
     let tkq = C.updateTrack(null, red(0, 10), base100, { biasSec: 0.7 });
     tkq = C.updateTrack(tkq, red(60, 50.3), base100, { biasSec: 0.7 });   // 정상 주기로 보이는 기준점이 있어도
     const ctxQ = { table: stable, id: 31, dir: "Q", dayType: "weekday", freshSec: 20, liveOnly: true,
       hint: C.scheduleHint(stable, 31, "Q", "weekday", S0) };
     ch = C.chainFromTrack(tkq, T0 + 65000, sodOf(T0 + 65000), ctxQ);
-    let qm = C.makeSignalModel(stable, 31, "Q", null, { strict: true, dow: "mon", chain: ch });
+    let qm = C.makeSignalModel(stable, 31, "Q", { dow: "mon", chain: ch });
     st1 = qm.stateAt(sodOf(T0 + 65000));
     check("actuated: 실시간(5초 전)이면 실시간으로 표시, 0.7초 보정 (다음 초록 111초 → 46초 뒤)",
       st1.source === "live" && st1.reliable && !st1.isGreen && near(st1.nextGreenStart - sodOf(T0 + 65000), 46), J(st1));
     ch = C.chainFromTrack(tkq, T0 + 90000, sodOf(T0 + 90000), ctxQ);
-    qm = C.makeSignalModel(stable, 31, "Q", null, { strict: true, dow: "mon", chain: ch });
+    qm = C.makeSignalModel(stable, 31, "Q", { dow: "mon", chain: ch });
     check("actuated: 실시간이 20초 넘게 없으면 이어서 계산도 안 함 → 정보 없음",
       ch === null && qm.stateAt(sodOf(T0 + 90000)).source === "none");
     const tkg = C.updateTrack(null, grn(0, 12), base100, { biasSec: 0.7 });
     ch = C.chainFromTrack(tkg, T0 + 2000, sodOf(T0 + 2000), ctxQ);
-    qm = C.makeSignalModel(stable, 31, "Q", null, { strict: true, dow: "mon", chain: ch });
+    qm = C.makeSignalModel(stable, 31, "Q", { dow: "mon", chain: ch });
     st1 = qm.stateAt(sodOf(T0 + 2000));
     check("actuated: 초록 관측(12초 남음) → 초록 10.7초 남음, 초록 끝 뒤에는 정보 없음",
       st1.source === "live" && st1.isGreen && near(st1.remaining, 10.7) && qm.stateAt(sodOf(T0 + 13000)).source === "none", J(st1));
     check("주기 추정: 놓친 주기(200초 간격)는 힌트 주기로 나눠 맞춤",
-      near(C.estimateCycle([0, 200000, 300000], 100).cycle, 100) && !C.estimateCycle([0, 200000, 300000], 100).irregular);
-
-    // 관측 기록 (요일·시간대)
-    const nowH = T0 + 170000;
-    const entry = C.historyEntryFromTrack(tk, nowH, sodOf(nowH));
-    check("기록: 실제 주기를 쟀으면 주기·초록·위상 저장",
-      entry && near(entry.cycle_sec, 101) && near(entry.green_sec, 33) && near(entry.phase_sec, C.mod(S0 + 10, 101), 0.1), J(entry));
-    check("기록: 주기를 아직 못 쟀으면 저장 안 함", C.historyEntryFromTrack(C.updateTrack(null, red(0, 10), base100), T0, S0) === null);
-    let hist = C.recordHistory({}, C.historyKey(30, "P", "mon", 7), entry, nowH);
-    hist = C.recordHistory(hist, C.historyKey(30, "P", "mon", 7), entry, nowH + 1000);
-    check("기록: 키 = 교차로:방향:요일:시간대, 같은 칸은 samples +1",
-      Object.keys(hist).join() === "30:P:mon:07" && hist["30:P:mon:07"].samples === 2);
-    const hp = C.historyParams(hist, 30, "P", "mon", 7);
-    sm1 = C.makeSignalModel(stable, 30, "P", null, { strict: true, dow: "mon", history: (h) => C.historyParams(hist, 30, "P", "mon", h) });
-    check("기록: 실시간이 없을 때 신호표보다 기록 먼저", hp && near(hp.cycle_sec, 101) && sm1.stateAt(H7 + 30).source === "history");
-    check("기록: 다른 요일 칸은 없음", C.historyParams(hist, 30, "P", "sun", 7) === null);
-    check("기록: 감응식이면 감응식 표시로 저장", C.historyEntryFromTrack(tka, T0, S0).actuated === true);
-    const ex = C.buildHistoryExport(hist, nowH);
-    check("기록 내보내기(JSON): records 포함, 문자열로 바뀜", ex.app === "GreenWalk" && ex.records["30:P:mon:07"] &&
-      JSON.parse(JSON.stringify(ex)).records["30:P:mon:07"].samples === 2);
+      near(C.estimateCycle([0, 200000, 300000], 100).cycle, 100) && C.estimateCycle([0, 200000, 300000], 100).measured);
 
     // ════════════════ 실제 signal_table.json (13일치 v3) ════════════════
     if (!realTable) {
@@ -516,24 +440,24 @@
         R.day_types.weekday.length === 5);
       const wk = C.scheduleSegment(R, 1179, "ET", "weekday", H8);
       check("실제 값: 평일 08:00:00 1179 ET → 주기 160초, 박자(phase) 6.3", wk && wk.params.cycle_sec === 160 && near(wk.params.phase_sec, 6.3), J(wk));
-      const wm = C.makeSignalModel(R, 1179, "ET", null, { strict: true, dow: "mon" });
+      const wm = C.makeSignalModel(R, 1179, "ET", { dow: "mon" });
       const ws = wm.stateAt(H8);
       check("실제 값: 평일 08:00:00 1179 ET → 다음 초록 08:00:06.3",
         ws.source === "table" && !ws.isGreen && near(ws.nextGreenStart, H8 + 6.3, 1e-6), J(ws));
       const su = C.scheduleSegment(R, 1179, "ET", "sunday", 14 * 3600);
       check("실제 값: 일요일 14:00:00 1179 ET → 주기 160초, 박자 97.5", su && su.params.cycle_sec === 160 && near(su.params.phase_sec, 97.5), J(su));
-      const sm = C.makeSignalModel(R, 1179, "ET", null, { strict: true, dow: "sun" });
+      const sm = C.makeSignalModel(R, 1179, "ET", { dow: "sun" });
       check("실제 값: 일요일 14:00 모델은 신호표 사용", sm.stateAt(14 * 3600).source === "table");
-      const m915 = C.makeSignalModel(R, 915, "SW", null, { strict: true, dow: "mon" });
+      const m915 = C.makeSignalModel(R, 915, "SW", { dow: "mon" });
       check("915 예측 사용: 915 SW 는 감응식 아님 → 평일 08:00 신호표 예측(숫자) 사용",
         !C.isActuatedDir(R, 915, "SW") && m915.stateAt(H8).source === "table" && m915.stateAt(H8).reliable, J(m915.stateAt(H8)));
-      const r915 = C.computeRoute(C.resolveRoutes(CFG).find((x) => x.id === "C"), R, 1.25, H8,
-        { marginSec: 5, modelFor: (id, dir) => C.makeSignalModel(R, id, dir, null, { strict: true, dow: "mon" }) });
+      const r915 = CR(C.resolveRoutes(CFG).find((x) => x.id === "C"), R, 1.25, H8,
+        { marginSec: 5, modelFor: (id, dir) => C.makeSignalModel(R, id, dir, { dow: "mon" }) });
       check("915 예측 사용: 경로 C 의 ⑤ 교회 앞이 '신호 정보 없음'이 아님 (평일 08:00 출발)",
         r915.ok && r915.steps.filter((x) => x.type === "crosswalk")[1].source === "table" && !r915.unreliable, J(r915.steps && r915.steps.map((x) => x.source)));
       check("실제 신호표: actuated 전부 false (1091 WT 포함)",
         R.crosswalks.every((c) => Object.values(c.directions).every((d) => d.actuated === false)));
-      const m1091 = C.makeSignalModel(R, 1091, "WT", null, { strict: true, dow: "mon" });
+      const m1091 = C.makeSignalModel(R, 1091, "WT", { dow: "mon" });
       check("1091 WT 평일 11:30 → 신호표 예측", m1091.stateAt(11.5 * 3600).source === "table" && m1091.stateAt(11.5 * 3600).reliable,
         J(m1091.stateAt(11.5 * 3600)));
       check("1091 WT 평일 09:00 → 정보 없음 (불규칙한 7:52~10:13 은 표에 구간 없음)", m1091.stateAt(9 * 3600).source === "none" &&
@@ -547,18 +471,18 @@
         CFG.crosswalks.myeongdeokSouth.direction === INTERSECTION_3162.south &&
         !Object.values(CFG.crosswalks).some((c) => c.crosswalk_id === 3162 && c.direction === INTERSECTION_3162.north));
       // 실제 신호표로 6개 경로 계산 (평일 11:30 출발)
-      const all6 = C.computeAllRoutes(C.resolveRoutes(CFG), R, 1.25, 11.5 * 3600,
-        { marginSec: 5, modelFor: (id, dir) => C.makeSignalModel(R, id, dir, null, { strict: true, dow: "mon" }) });
+      const all6 = ALL(C.resolveRoutes(CFG), R, 1.25, 11.5 * 3600,
+        { marginSec: 5, modelFor: (id, dir) => C.makeSignalModel(R, id, dir, { dow: "mon" }) });
       const rD = all6.find((r) => r.route.id === "D"), rE = all6.find((r) => r.route.id === "E");
       check("경로 D·E: 실제 신호표로 계산됨, 첫 횡단보도는 ②1091·①3162 신호표 예측",
         all6.length === 6 && rD.ok && rE.ok && rD.steps[1].crosswalkId === 1091 && rD.steps[1].source === "table" &&
         rE.steps[1].crosswalkId === 3162 && rE.steps[1].source === "table", J(all6.map((r) => r.route.id + ":" + r.ok)));
-      const rD9 = C.computeRoute(C.resolveRoutes(CFG).find((r) => r.id === "D"), R, 1.25, 9 * 3600 - 420,
-        { marginSec: 5, modelFor: (id, dir) => C.makeSignalModel(R, id, dir, null, { strict: true, dow: "mon" }) });
+      const rD9 = CR(C.resolveRoutes(CFG).find((r) => r.id === "D"), R, 1.25, 9 * 3600 - 420,
+        { marginSec: 5, modelFor: (id, dir) => C.makeSignalModel(R, id, dir, { dow: "mon" }) });
       check("경로 D 평일 09시 도착: ② 정보 없음 → '신호 정보 없는 횡단보도 포함'(최악 대기로 비교)",
         rD9.ok && rD9.unreliable && rD9.steps[1].source === "none" && rD9.worstArriveSod > rD9.arriveSod);
       check("실제 값: 평일 15:30 1179 ET 는 구간 밖(14:43~16:49) → 정보 없음",
-        C.makeSignalModel(R, 1179, "ET", null, { strict: true, dow: "mon" }).stateAt(15.5 * 3600).source === "none");
+        C.makeSignalModel(R, 1179, "ET", { dow: "mon" }).stateAt(15.5 * 3600).source === "none");
       const tr8 = C.updateTrack(null, { t: Date.UTC(2026, 11, 1, 0, 50), state: "red", remaining: 5 },
         C.scheduleHint(R, 1179, "ET", "weekday", 9 * 3600 + 3000));  // 09:50 KST (화)
       const ch8 = C.chainFromTrack(tr8, Date.UTC(2026, 11, 1, 0, 50, 5), 9 * 3600 + 3005,
@@ -660,6 +584,10 @@
       check("글 설명 없음: 화면 코드가 '순서로 건너세요' 문장·단계별 목록을 쓰지 않음",
         !/orderSentence\(|orderCompareSentence\(|class="steps"|stepItem|순서로 건너세요/.test(a) &&
         !/rc-order|order-compare|다른 경로와 세부 시간|id="routes"/.test(h));
+      check("지운 기능: 시간 단위 신호표(v1)·관측 감응식 판단·내 기록·순서 문장 함수 없음",
+        ["getSignalParams", "liveAdjustedParams", "findCrossing", "historyParams", "recordHistory", "buildHistoryExport",
+          "historyEntryFromTrack", "orderSentence", "compareOrders", "orderCompareSentence"].every((f) => !(f in C)) &&
+        !/signalHistory|btn-export-history|history-count/.test(a + h));
       check("화면: 지도 전체 + 동그란 버튼(설정·현재 위치·경로 보기) + 가로 카드 + 버튼 줄(경로 보기·안내시작)",
         /id="btn-locate"/.test(h) && /id="btn-settings"/.test(h) && /id="btn-fit"/.test(h) && /id="cards"/.test(h) &&
         /id="btn-route-view"[^>]*>경로 보기</.test(h) && />안내시작</.test(h) && /id="guide-panel"/.test(h) && />안내 종료</.test(h));
@@ -697,35 +625,10 @@
       skip("이모티콘 검사 — 파일을 못 읽음 (웹 서버로 열기)");
     }
 
-    // ════════════════ 실시간 값 + 신호표 ════════════════
-    const base = { cycle_sec: 100, green_sec: 30, phase_sec: 0 };
-    let lp = C.liveAdjustedParams(base, { sod: 1000, state: "red", remaining: 20 });
-    check("실시간 빨간불 20초 남음 → 1020초에 초록 시작", near(lp.phase_sec, 20) && lp.green_sec === 30, J(lp));
-    lp = C.liveAdjustedParams(base, { sod: 1000, state: "green", remaining: 10 });
-    check("실시간 초록 10초 남음 → 1010초에 초록 끝", C.signalStateAt(lp, 1000).isGreen &&
-      near(C.signalStateAt(lp, 1000).remaining, 10) && !C.signalStateAt(lp, 1010).isGreen, J(lp));
-
-    const liveRed = { sod: H7 + 0, state: "red", remaining: 50 };     // 신호표로는 이때 초록 시작인데 실시간은 빨강
-    let m = C.makeSignalModel(table, 1, "X", liveRed);
-    st = m.stateAt(H7 + 10);
-    check("실시간 모델: 1초씩 줄어드는 남은 시간 (10초 뒤 40초 남음)", !st.isGreen && near(st.nextGreenStart - (H7 + 10), 40) && st.source === "live", J(st));
-    st = m.stateAt(H7 + 50);
-    check("실시간 모델: 0이 되면 상태가 바뀜 (빨강 → 초록)", st.isGreen && near(st.remaining, 20) && st.source === "live", J(st));
-    st = m.stateAt(H7 + C.LIVE_HORIZON_SEC + 5);
-    check("실시간 모델: 유효 시간 지나면 신호표(예상)", st.source === "table");
-    r = C.findCrossing(table, 1, "X", H7, 10, { live: liveRed });
-    check("findCrossing: 실시간 값이 신호표보다 우선", r.ok && near(r.crossStart, H7 + 50) && r.source === "live", J(r));
-    r = C.findCrossing(table, 1, "X", H7, 10);
-    check("findCrossing: 실시간 없으면 신호표(예상)", r.ok && near(r.crossStart, H7) && r.source === "table");
-    m = C.makeSignalModel(table, 1, "X", { sod: H7, state: "unknown", remaining: 5 });
-    check("실시간 상태가 green/red 가 아니면 무시", m && !m.hasLive && m.stateAt(H7 + 1).source === "table");
-    rr = C.computeRoute(route, table, 1, H7, { live: { [C.liveKey(1, "X")]: { sod: H7 + 100, state: "red", remaining: 30 } } });
-    check("computeRoute: 실시간 키(id:방향)로 적용 → 30초 대기, 실시간 표시",
-      rr.ok && near(rr.steps[1].wait, 30) && rr.steps[1].source === "live" && rr.usedLive, J(rr.steps[1]));
 
     // ════════════════ 속도 안내 규칙 1~3 ════════════════
     // 신호: 07시 100초 주기, 0~20초 초록. 횡단보도 5m, 평소 1 m/s → 필요 = 5 + 여유 5 = 10초
-    const model = C.makeSignalModel(table, 1, "X", null);
+    const model = C.makeSignalModel(table, 1, "X");
     const G = (nowOff, D, fastMps) => C.speedGuidance({
       model, nowSod: H7 + nowOff, distance_m: D, length_m: 5,
       normalMps: 1, fastMps: fastMps === undefined ? 1.5 : fastMps, marginSec: 5 });
@@ -864,10 +767,8 @@
       check("config: 하루 한도 1000, 900에서 멈춤, 제자리 5분·30m",
         CFG.DAILY_CALL_LIMIT === 1000 && CFG.DAILY_CALL_STOP === 900 && CFG.IDLE_WINDOW_MS === 300000 && CFG.IDLE_RADIUS_M === 30);
       // 실제 config 로 0m 구간이 있어도 계산됨 (B-1: 북쪽 강서로 → 동쪽 옆길 0m)
-      const realTable = { crosswalks: [{ id: 1179, directions: {
-        ET: { "07": { cycle_sec: 160, green_sec: 36, phase_sec: 6.7 } },
-        ST: { "07": { cycle_sec: 160, green_sec: 30, phase_sec: 78.7 } } } }] };
-      const rb1 = C.computeRoute(routes.find((x) => x.id === "B-1"), realTable, 1.25, H7, { marginSec: 5 });
+      const realTable = v3({ 1179: { ET: { "07": P(160, 36, 6.7) }, ST: { "07": P(160, 30, 78.7) } } });
+      const rb1 = CR(routes.find((x) => x.id === "B-1"), realTable, 1.25, H7, { marginSec: 5 });
       check("config: 0m 구간이 있는 B-1 계산됨, 두 번째 도착 = 첫 번째 건넌 직후",
         rb1.ok && near(rb1.steps[3].arrive, rb1.steps[1].crossStart + 28 / 1.25), J(rb1.error || ""));
     }

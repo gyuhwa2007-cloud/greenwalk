@@ -1,0 +1,265 @@
+/*
+ * 이 파일이 하는 일: 지도 (Leaflet + CARTO Voyager 타일, 키가 없으면 OpenStreetMap 타일)
+ *  - 경로 선(선택한 경로 = 파랑 + 흰 테두리 + 화살표, 나머지 = 회청색), 말풍선, 횡단보도 신호 알약, 도착 핀, 현재 위치
+ *  - 지도 맞추기. 아이콘은 모두 인라인 SVG (이모티콘 쓰지 않음). ui.js 가 만든 window.GreenWalkApp 을 씀
+ */
+(function () {
+  "use strict";
+
+  const A = window.GreenWalkApp;
+  const { C, CFG, S, $, esc, ROUTES, CW_KEYS } = A;
+
+  const BLUE = "#1E6FFF";
+  const ICON_WALKER = `<svg class="walker" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="${BLUE}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="13" cy="4" r="2" fill="${BLUE}" stroke="none"/><path d="M12.5 8l-2 6 3 2.5 1 5M10.5 14l-1.5 3.5-2.5 3M12.5 8l2.5 3h3M12.5 8L9 10l-1.5 3"/></svg>`;
+  const ICON_PIN = `<svg viewBox="0 0 46 56" width="46" height="56" aria-hidden="true"><path d="M23 2C11.4 2 2 11.2 2 22.6 2 37 23 54 23 54S44 37 44 22.6C44 11.2 34.6 2 23 2z" fill="#F04452" stroke="#fff" stroke-width="2"/><text x="23" y="27" text-anchor="middle" font-size="12" font-weight="700" fill="#fff" font-family="Pretendard, sans-serif">도착</text></svg>`;
+  const arrowSvg = (deg) => `<svg viewBox="0 0 12 12" width="12" height="12" style="transform:rotate(${deg}deg)" aria-hidden="true"><path d="M3.5 2.5L8 6l-4.5 3.5" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+
+  function initMap() {
+    if (typeof L === "undefined") {
+      $("map").innerHTML = '<p class="notice" style="margin:70px 12px">지도를 불러오지 못했어요.</p>';
+      return;
+    }
+    const c0 = CFG.crosswalks[CW_KEYS[0]];
+    const map = L.map("map", { zoomControl: false, attributionControl: true })
+      .setView([c0.lat, c0.lon], 17); // 처음 보기 (선택한 경로 전체로 맞춤)
+    // 지도 타일: CARTO Voyager (밝고 단순). 2026-09-25 부터 CARTO 래스터 타일은 API 키가 있어야 나옴 →
+    // config.js 의 CARTO_BASEMAP_KEY 가 비어 있으면 OpenStreetMap 기본 타일을 씀 (키 없이 워터마크 타일이 뜨는 것 방지)
+    const cartoKey = String(CFG.CARTO_BASEMAP_KEY || "").trim();
+    const tiles = cartoKey
+      ? L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png?key=" + encodeURIComponent(cartoKey), {
+        subdomains: "abcd", maxZoom: 20,
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>',
+      })
+      : L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        maxZoom: 19,
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+      });
+    tiles.addTo(map);
+    S.map = map;
+    map.createPane("routesDim").style.zIndex = 410;   // 선택 안 된 경로
+    map.createPane("routesSel").style.zIndex = 420;   // 선택한 경로 (맨 위)
+    map.createPane("routeArrows").style.zIndex = 430; // 진행 방향 화살표
+    map.getPane("routeArrows").style.pointerEvents = "none";
+
+    // 경로 선: 선택 안 됨 = 회청색 굵기 5 / 선택 = 흰 테두리 + 파랑 굵기 8 + 흰 화살표. 누르면 그 경로 선택
+    const line = (pane, color, weight, extra) => L.polyline([], Object.assign(
+      { pane, color, weight, opacity: 1, interactive: false, lineCap: "round", lineJoin: "round" }, extra));
+    for (const r of ROUTES) {
+      const pick = (e) => { if (e) L.DomEvent.stopPropagation(e); A.selectRoute(r.id, true); };
+      const hit = L.polyline([], { pane: "routesDim", color: "#000", weight: 22, opacity: 0, interactive: true }).addTo(map);
+      const dim = line("routesDim", "#A8B5C8", 5).addTo(map);
+      const outline = line("routesSel", "#fff", 12);
+      const main = line("routesSel", BLUE, 8);
+      // 현재 위치 → 첫 지점: 파란 동그란 점선
+      const dash = line("routesSel", BLUE, 6, { dashArray: "0.1 11" });
+      hit.on("click", pick);
+      const bubble = L.marker(r.bubble ? r.bubble.at : [c0.lat, c0.lon], { keyboard: false, zIndexOffset: 500 }).on("click", pick);
+      S.lines[r.id] = { hit, dim, outline, main, dash, bubble, key: "", sel: false, shown: false };
+    }
+    S.arrows = L.layerGroup().addTo(map);
+    // 횡단보도: 양 끝을 잇는 짧은 줄무늬 + 신호 알약
+    for (const key of CW_KEYS) {
+      const cw = CFG.crosswalks[key];
+      if (cw.ends) {
+        L.polyline(cw.ends, { color: "#fff", weight: 7, opacity: 1, interactive: false }).addTo(map);
+        L.polyline(cw.ends, { color: "#8A8F98", weight: 7, opacity: 0.9, dashArray: "2 3", interactive: false }).addTo(map);
+      }
+      S.markers[key] = { marker: L.marker([cw.lat, cw.lon], { keyboard: false, zIndexOffset: 1000 }).addTo(map),
+        html: "", w: 0, h: 0, anchor: [0, 0] };
+    }
+    // 도착(교회): 빨간 물방울 핀 + 흰 글씨 "도착"
+    const ch = CFG.church;
+    L.marker([ch.lat, ch.lon], {
+      icon: L.divIcon({ className: "pin-icon", html: ICON_PIN, iconSize: [46, 56], iconAnchor: [23, 54] }),
+      title: ch.label, zIndexOffset: 1200, keyboard: false,
+    }).addTo(map);
+    map.on("zoomend", () => { layoutBubbles(); drawArrows(); });
+  }
+
+  /** 현재 위치 파란 점 (첫 위치가 잡힐 때 만듦) */
+  function drawMe(lat, lon, acc) {
+    if (!S.map) return;
+    if (!S.me) {
+      S.meAcc = L.circle([lat, lon], { radius: acc, color: BLUE, weight: 1, fillColor: BLUE, fillOpacity: 0.08, interactive: false }).addTo(S.map);
+      S.me = L.circleMarker([lat, lon], { radius: 8, color: "#fff", weight: 3, fillColor: BLUE, fillOpacity: 1 }).addTo(S.map);
+      return;
+    }
+    S.me.setLatLng([lat, lon]);
+    S.meAcc.setLatLng([lat, lon]).setRadius(acc);
+  }
+
+  /** 지도를 경로 하나가 다 보이게 맞춤 (아래 카드·위 안내에 가리지 않게 여백) */
+  function fitRoute(id) {
+    if (!S.map) return;
+    const r = ROUTES.find((x) => x.id === id);
+    if (!r || !r.path) return;
+    const pts = r.path.slice();
+    const p = A.usablePos();
+    if (p && A.nearRoute(r.path, p)) pts.push([p.lat, p.lon]);
+    const sheet = S.mode === "guide" ? $("guide-bottom") : $("sheet");
+    const bottom = sheet && !sheet.hidden ? sheet.offsetHeight : 90;
+    const top = S.mode === "guide" ? ($("guide-panel").offsetHeight || 140) + 70 : 60;
+    S.map.fitBounds(pts, { paddingTopLeft: [40, top], paddingBottomRight: [70, bottom + 30], maxZoom: 18 });
+  }
+
+  /** 알약·말풍선 글자 폭 재기 (겹침 계산용) */
+  let measureCtx = null;
+  function textWidth(text, weight, px) {
+    if (!measureCtx) measureCtx = document.createElement("canvas").getContext("2d");
+    const fam = getComputedStyle(document.body).fontFamily || "sans-serif";
+    measureCtx.font = `${weight} ${px}px ${fam}`;
+    return Math.ceil(measureCtx.measureText(text).width);
+  }
+
+  /** 신호 알약을 횡단보도 점의 어느 쪽에 붙일지 (n/s/e/w) */
+  function pillAnchor(side, w, h) {
+    const g = 6;
+    switch (side) {
+      case "n": return [w / 2, h + g];
+      case "s": return [w / 2, -g];
+      case "w": return [w + g, h / 2];
+      default: return [-g, h / 2]; // "e"
+    }
+  }
+
+  /**
+   * 말풍선 자리 잡기: 선택한 경로 → 추천 → 나머지 순서로, 서로·신호 알약과 겹치지 않는 쪽을 고름 (geo.js placeBubbles)
+   * 꼬리(삼각형)는 고른 쪽에 맞춰 선을 가리킴. 확대/축소하면 다시 계산
+   */
+  function layoutBubbles() {
+    if (!S.map) return;
+    const obstacles = [];
+    for (const key of Object.keys(S.markers)) {
+      const m = S.markers[key];
+      if (!m.w) continue;
+      const cw = CFG.crosswalks[key];
+      const p = S.map.latLngToContainerPoint([cw.lat, cw.lon]);
+      obstacles.push({ left: p.x - m.anchor[0], top: p.y - m.anchor[1], w: m.w, h: m.h });
+    }
+    const items = [];
+    for (const r of ROUTES) {
+      const L1 = S.lines[r.id];
+      if (!L1.shown) continue;
+      const p = S.map.latLngToContainerPoint(r.bubble.at);
+      const w = Math.max(textWidth(L1.tTop, 600, L1.sel ? 12 : 11), textWidth(L1.tMain, 800, L1.sel ? 17 : 14)) + 18;
+      items.push({ id: r.id, x: p.x, y: p.y, w, h: L1.sel ? 46 : 38, side: r.bubble.side, rank: L1.sel ? 0 : L1.best ? 1 : 2 });
+    }
+    items.sort((a, b) => a.rank - b.rank);
+    const pos = C.placeBubbles(items, obstacles);
+    for (const it of items) {
+      const L1 = S.lines[it.id];
+      const q = pos[it.id];
+      const anchor = [Math.round(it.x - q.left), Math.round(it.y - q.top)];
+      const html = `<div class="bub t-${q.side}${L1.sel ? " sel" : ""}"><small>${esc(L1.tTop)}</small><b>${esc(L1.tMain)}</b></div>`;
+      const key = html + "|" + anchor.join(",") + "|" + it.w;
+      if (L1.key === key) continue;
+      L1.key = key;
+      L1.bubble.setIcon(L.divIcon({ className: "bubble-icon", html, iconSize: [it.w, it.h], iconAnchor: anchor }));
+      L1.bubble.setZIndexOffset(L1.sel ? 900 : 500);
+    }
+  }
+
+  /** 선택한 경로 위에 진행 방향 작은 흰 화살표 (화면에서 약 70px 간격) */
+  function drawArrows() {
+    if (!S.map || !S.arrows) return;
+    const pts = S.arrowPath || [];
+    const key = S.map.getZoom() + "|" + JSON.stringify(pts);
+    if (key === S.arrowKey) return;
+    S.arrowKey = key;
+    S.arrows.clearLayers();
+    if (pts.length < 2) return;
+    const px = pts.map((p) => S.map.project(p, S.map.getZoom()));
+    const gap = 70;
+    let carry = gap / 2;
+    for (let i = 0; i < px.length - 1; i++) {
+      const a = px[i], b = px[i + 1];
+      const len = a.distanceTo(b);
+      const deg = Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI;
+      let d = carry;
+      while (d < len) {
+        const t = d / len;
+        const ll = S.map.unproject(L.point(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t), S.map.getZoom());
+        L.marker(ll, { pane: "routeArrows", interactive: false, keyboard: false,
+          icon: L.divIcon({ className: "arrow-icon", html: arrowSvg(Math.round(deg)), iconSize: [12, 12], iconAnchor: [6, 6] }) })
+          .addTo(S.arrows);
+        d += gap;
+      }
+      carry = d - len;
+    }
+  }
+
+  /** 횡단보도 하나의 지금 신호: 색, 남은 초, 출처(live / chain / table, 정보 없음이면 noinfo) */
+  function signalNow(cw, nowSod, M) {
+    const st = S.table ? M.modelFor(cw.crosswalk_id, cw.direction).stateAt(nowSod) : null;
+    if (!st || st.source === "none") return { tone: "gray", sec: null, noinfo: true };
+    const sec = st.isGreen ? st.remaining : st.nextGreenStart - nowSod;
+    return { tone: st.isGreen ? "green" : "red", sec: Math.max(0, Math.ceil(sec - 1e-6)), source: st.source };
+  }
+  /** 알약 안 글자: "23초" / 정보 없음 "–" */
+  const pillText = (s) => (s.noinfo ? "–" : `${s.sec}초`);
+  /** 신호 알약 (색 점 + 남은 초) — 지도 위 작은 것, 안내 카드의 큰 것 같이 씀 */
+  const pillHtml = (s, cls, tag) => `<${tag} class="${cls}"><i class="dot ${s.tone}"></i>${pillText(s)}</${tag}>`;
+
+  /** 횡단보도 신호 알약 갱신. 선택한 경로(routeKeys)의 횡단보도만 크게, 나머지는 작고 반투명. 출처별 개수를 돌려줌 */
+  function updateMarkers(nowSod, M, routeKeys) {
+    const counts = { live: 0, chain: 0 };
+    for (const key of CW_KEYS) {
+      const cw = CFG.crosswalks[key];
+      const s = signalNow(cw, nowSod, M);
+      if (s.source === "live") counts.live++;
+      if (s.source === "chain") counts.chain++;
+      const m = S.markers[key];
+      if (!S.map || !m) continue;
+      const sel = routeKeys.has(key);
+      const html = pillHtml(s, sel ? "pill sel" : "pill", "div");
+      if (m.html !== html) {
+        m.html = html;
+        const h = sel ? 26 : 20;
+        const w = textWidth(pillText(s), 700, sel ? 15 : 12) + (sel ? 10 + 5 + 17 : 8 + 5 + 13) + 2;
+        m.w = w; m.h = h; m.anchor = pillAnchor(cw.labelSide, w, h);
+        m.marker.setIcon(L.divIcon({ className: "sig-icon", html, iconSize: [w, h], iconAnchor: m.anchor }));
+        m.marker.setZIndexOffset(sel ? 1100 : 1000);
+      }
+    }
+    return counts;
+  }
+
+  /** 경로 선·말풍선 그리기: 선택한 경로만 강조, 안내 모드에서는 선택한 경로만 */
+  function drawRoutes(results, bestId, selId) {
+    if (!S.map) return;
+    const pos = A.usablePos();
+    S.arrowPath = [];
+    for (const r of ROUTES) {
+      const L1 = S.lines[r.id];
+      const res = results.find((x) => x.route.id === r.id);
+      const usable = res && !res.invalid && (S.mode !== "guide" || r.id === selId);
+      const sel = usable && r.id === selId;
+      // GPS 위치가 첫 지점에서 1.5km 넘으면 점선 없이 경로만 (집 출발 기준)
+      const near = pos && A.nearRoute(r.path, pos);
+      const geo = usable ? C.pathFromPosition(r.path, sel && near ? pos : null) : { solid: [], dashed: null };
+      L1.hit.setLatLngs(usable ? r.path : []);
+      L1.dim.setLatLngs(usable && !sel ? r.path : []);
+      if (sel) {
+        L1.outline.setLatLngs(geo.solid).addTo(S.map);
+        L1.main.setLatLngs(geo.solid).addTo(S.map);
+        L1.dash.setLatLngs(geo.dashed || []).addTo(S.map);
+        S.arrowPath = geo.solid;
+      } else {
+        L1.outline.remove(); L1.main.remove(); L1.dash.remove();
+      }
+      // 말풍선: 위 줄 "추천"/"경로 D", 아래 줄 "17분" — 선택된 것만 파란 배경, 나머지는 작게
+      if (!usable || !res.ok || !r.bubble) { L1.bubble.remove(); L1.shown = false; L1.key = ""; continue; }
+      const sm = C.routeSummary(res, r.id === bestId);
+      L1.tTop = sm.title;
+      L1.tMain = sm.minutesText;
+      L1.sel = sel;
+      L1.best = r.id === bestId;
+      L1.shown = true;
+      if (!S.map.hasLayer(L1.bubble)) L1.bubble.addTo(S.map);
+    }
+    layoutBubbles();
+    drawArrows();
+  }
+
+  Object.assign(A, { ICON_WALKER, initMap, drawMe, fitRoute, signalNow, pillHtml, updateMarkers, drawRoutes });
+})();

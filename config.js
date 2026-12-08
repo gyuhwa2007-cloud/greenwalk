@@ -234,9 +234,8 @@ window.GREENWALK_CONFIG = {
   ANCHOR_MAX_SEC: 3600,          // 실시간 기준점으로 이어서 계산하는 최대 시간 (마지막 확인 뒤 60분, 신호표 구간 끝에서도 끊음)
   SIGNAL_BIAS_SEC: 0.7,          // 실시간 남은 시간은 실제보다 약 0.7초 일찍 0이 됨 → 초록 시작/끝 시각에 더함
                                  //   (signal_table.json 의 phase_sec 에는 이 보정이 이미 들어 있음)
-  // 감응식(주기가 들쭉날쭉한) 신호: 신호표(signal_table.json)의 directions[DIR].actuated 가 true 이거나,
-  // crosswalks 의 항목에 actuated: true 를 넣으면 신호표 예측·이어서 계산 없이 실시간(20초 이내)만 씁니다.
-  // (실시간 관측으로 들쭉날쭉함이 보이면 앱이 자동으로 감응식으로 판단합니다)
+  // 감응식(주기가 들쭉날쭉한) 신호: 신호표(signal_table.json)의 directions[DIR].actuated 가 true 인 방향은
+  // 신호표 예측·이어서 계산 없이 실시간(20초 이내)만 씁니다. (지금 신호표는 전부 false)
   LIVE_MAX_AGE_SEC: 20,          // 이보다 오래된 실시간 값은 "실시간"이 아님 → 이어서 계산 / 예상
   DAILY_CALL_LIMIT: 1000,        // T-Data 개발 계정 하루 한도 (설정 화면 표시용)
   DAILY_CALL_STOP: 900,          // 오늘 호출 수가 이 값을 넘게 되면 그날은 실시간 요청 중단 → 예상값

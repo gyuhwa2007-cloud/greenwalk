@@ -8,7 +8,6 @@
   --line: #E5E8EB;
   --sig-green: #00A84F;
   --sig-red: #F04452;
-  --icon: #4E5968;
   --shadow: 0 2px 8px rgba(0, 0, 0, .12);
 }
 
@@ -24,10 +23,9 @@ body {
 button { font-family: inherit; }
 
 /* ── 신호 색 동그라미 (지름 10px) ── */
-.dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; flex: none; background: var(--sub); }
+.dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; flex: none; background: var(--sub); } /* 회색 = 정보 없음 */
 .dot.green { background: var(--sig-green); }
 .dot.red { background: var(--sig-red); }
-.dot.gray { background: var(--sub); }
 
 /* ───────────────── 메인: 지도 전체 화면 ───────────────── */
 .main-screen { position: fixed; inset: 0; overflow: hidden; }
@@ -186,7 +184,6 @@ h2 { font-size: 18px; font-weight: 700; margin: 0 0 6px; }
   font-size: 18px; font-weight: 700; background: var(--blue); color: #fff;
 }
 .btn:disabled { opacity: .4; cursor: default; }
-.btn.primary { background: var(--blue); color: #fff; }
 .btn.secondary { background: #fff; color: var(--blue); border: 1px solid var(--line); }
 .btn.danger { background: #fff; color: var(--sig-red); border: 1px solid var(--line); }
 .speed-row {
@@ -218,5 +215,4 @@ input:focus { outline: 2px solid var(--blue); border-color: var(--blue); }
 }
 .notice.error { color: var(--sig-red); }
 .notice.ok { color: var(--blue); }
-.notice.warn, .notice.plain { color: var(--text); }
 .notice:empty { display: none; }
