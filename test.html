@@ -52,7 +52,10 @@
         return x.status === 200 || (x.status === 0 && x.responseText) ? x.responseText : null;
       } catch (e) { return null; }
     }
-    const sources = { app: readText("app.js"), index: readText("index.html") };
+    const sources = { app: readText("app.js"), index: readText("index.html"), files: {} };
+    // 이모티콘 검사할 파일 전부
+    for (const f of ["index.html", "style.css", "app.js", "calc.js", "config.js", "lib/tdata.js", "api/signal.js",
+      "test.html", "test/tests.js", "README.md", "analysis/README.md"]) sources.files[f] = readText(f);
     try {
       window.runGreenWalkTests(window.GreenWalkCalc, window.GreenWalkTData, window.GREENWALK_CONFIG, check, realTable, skip, sources);
     } catch (e) {

@@ -15,3 +15,6 @@ node_modules/
 # OS
 .DS_Store
 Thumbs.db
+
+# 디자인 확인용 스크린샷
+screens/

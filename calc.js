@@ -1092,7 +1092,7 @@
 
   /**
    * GPS 위치로 "이 횡단보도를 건넜는지" 판단합니다.
-   * cw.axis: 건너는 방향. "ew" = 동↔서로 건넘(강서로 횡단), "ns" = 남↔북으로 건넘(옆길 횡단)
+   * cw.axis: 건너는 방향. "ew" = 동-서로 건넘(강서로 횡단), "ns" = 남-북으로 건넘(옆길 횡단)
    * 횡단보도 근처 띠(옆으로 ±25m) 안에서, 한쪽 끝(길이의 1/4 이상 떨어진 곳)에서
    * 반대쪽 끝으로 넘어가면 건넌 것으로 봅니다.
    * track: 이전 상태({side}), 처음엔 {}. @returns { side, crossed }
@@ -1135,6 +1135,8 @@
       arriveText: `${result.unreliable ? "약 " : ""}${formatHM(result.arriveSod)} 도착`,
       crosswalks: cws,
       waitText: `신호 대기 ${formatDuration(result.totalWait || 0)}`,
+      // 카드 한 줄: "17:38 도착 · 횡단보도 2 · 대기 1분 13초"
+      metaText: `${result.unreliable ? "약 " : ""}${formatHM(result.arriveSod)} 도착 · 횡단보도 ${cws} · 대기 ${formatDuration(result.totalWait || 0)}`,
       noinfo: !!result.unreliable,
       homeBased: !!result.homeBased,   // GPS 대신 config 거리(집 출발 기준)로 계산
     };

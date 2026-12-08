@@ -45,7 +45,7 @@
     check("formatClock", C.formatClock(3661) === "01:01:01", C.formatClock(3661));
     check("formatClock 자정 넘김", C.formatClock(86400 + 60) === "00:01:00", C.formatClock(86460));
     check("formatDuration", C.formatDuration(125) === "2분 5초" && C.formatDuration(40) === "40초" && C.formatDuration(120) === "2분");
-    check("km/h ↔ m/s", near(C.kmhToMps(3.6), 1) && near(C.mpsToKmh(1), 3.6));
+    check("km/h - m/s", near(C.kmhToMps(3.6), 1) && near(C.mpsToKmh(1), 3.6));
     const deg = C.haversineMeters(37, 127, 38, 127);
     check("하버사인 위도 1도 ≈ 111km", deg > 110000 && deg < 112500, deg);
     check("평균 속도", near(C.averageSpeed([1, 1.2, 1.4]), 1.2));
@@ -577,7 +577,7 @@
         !!C.scheduleDirection(R, cw.crosswalk_id, cw.direction)));
     }
 
-    // ════════════════ 경로 선택 · 카드 (네이버 지도 방식) ════════════════
+    // ════════════════ 경로 선택 · 카드 (길찾기 앱 방식) ════════════════
     {
       const mk = (id, name, totalSec, arriveSod, extra) => Object.assign({ ok: true, route: { id, name },
         totalSec, arriveSod, compareSod: arriveSod, totalWait: 72, unreliable: false,
@@ -592,6 +592,8 @@
       check("카드: 큰 글씨 걸리는 시간·도착 시각·횡단보도 수·신호 대기", sumB.minutesText === "17분" && sumB.arriveText === "07:18 도착" &&
         sumB.crosswalks === 2 && sumB.waitText === "신호 대기 1분 12초" && !sumB.noinfo, J(sumB));
       check("카드: 신호 정보 없는 횡단보도가 있으면 태그 + 도착 '약'", sumC.noinfo && sumC.arriveText === "약 07:16 도착");
+      check("카드 한 줄: '07:18 도착 · 횡단보도 2 · 대기 1분 12초'", sumB.metaText === "07:18 도착 · 횡단보도 2 · 대기 1분 12초" &&
+        sumC.metaText.startsWith("약 07:16 도착 · "), sumB.metaText);
       const textOf = (o) => Object.values(o).filter((v) => typeof v === "string").join(" ");
       check("글 설명 없음: 카드·말풍선에 경로 설명(→, 순서, 횡단보도 이름)이 없음",
         [sumC, sumB].every((o) => !/→|순서|건너세요|옆길|교회 앞|강서로/.test(textOf(o))), textOf(sumC) + " / " + textOf(sumB));
@@ -658,10 +660,41 @@
       check("글 설명 없음: 화면 코드가 '순서로 건너세요' 문장·단계별 목록을 쓰지 않음",
         !/orderSentence\(|orderCompareSentence\(|class="steps"|stepItem|순서로 건너세요/.test(a) &&
         !/rc-order|order-compare|다른 경로와 세부 시간|id="routes"/.test(h));
-      check("화면: 지도 전체 + 동그란 버튼(현재 위치·설정) + 가로 카드 + 안내시작",
-        /id="btn-locate"/.test(h) && /id="btn-settings"/.test(h) && /id="cards"/.test(h) && /안내시작/.test(h) && /id="guide-panel"/.test(h));
+      check("화면: 지도 전체 + 동그란 버튼(설정·현재 위치·경로 보기) + 가로 카드 + 버튼 줄(경로 보기·안내시작)",
+        /id="btn-locate"/.test(h) && /id="btn-settings"/.test(h) && /id="btn-fit"/.test(h) && /id="cards"/.test(h) &&
+        /id="btn-route-view"[^>]*>경로 보기</.test(h) && />안내시작</.test(h) && /id="guide-panel"/.test(h) && />안내 종료</.test(h));
+      const fabs = h.match(/<button id="btn-(settings|locate|fit)"[\s\S]*?<\/button>/g) || [];
+      check("디자인: 오른쪽 버튼 아이콘은 인라인 SVG (진한 회색 #4E5968, 선 굵기 2)",
+        fabs.length === 3 && fabs.every((b) => /<svg[^>]*stroke="#4E5968"[^>]*stroke-width="2"/.test(b)));
+      check("디자인: 지도 타일 CARTO Voyager(키 붙임) + 출처 OpenStreetMap·CARTO, 키가 없으면 OSM 기본 타일",
+        a.includes("basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png?key=") && /OpenStreetMap[\s\S]{0,80}CARTO/.test(a) &&
+        a.includes("CFG.CARTO_BASEMAP_KEY") && a.includes("tile.openstreetmap.org") && typeof CFG.CARTO_BASEMAP_KEY === "string");
+      check("디자인: Pretendard 글꼴 (없으면 시스템 기본)",
+        h.includes("cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.css"));
+      check("디자인: 도착 핀(빨간 물방울 + 흰 글씨 '도착'), 걷는 사람 아이콘, 진행 방향 화살표",
+        /ICON_PIN[\s\S]{0,400}#F04452[\s\S]{0,300}도착/.test(a) && a.includes("ICON_WALKER") && a.includes("drawArrows"));
+      check("디자인: 신호 알약에는 '실시간/예상/정보 없음' 글자 없음 (정보 없음 = 회색 동그라미 + '–')",
+        a.includes("const pillText = (s) => (s.noinfo ? \"\u2013\" : `${s.sec}초`);"));
+      const css = sources.files && sources.files["style.css"];
+      if (css) {
+        const allowed = new Set(["#1e6fff", "#111", "#8a8f98", "#e5e8eb", "#00a84f", "#f04452", "#fff", "#4e5968"]);
+        const used = [...new Set((css.match(/#[0-9a-fA-F]{3,6}\b/g) || []).map((x) => x.toLowerCase()))];
+        check("디자인: 색은 파랑·진한 글씨·회색 글씨·구분선 + 신호 초록·빨강 (+ 흰 배경, 아이콘 회색)만",
+          used.every((c) => allowed.has(c)), used.join(","));
+        check("디자인: 모서리 카드 16px, 버튼 12px, 말풍선 8px, 그림자 0 2px 8px rgba(0,0,0,.12)",
+          /\.rcard \{[\s\S]*?border-radius: 16px/.test(css) && /\.btn-row \.btn \{[^}]*border-radius: 12px/.test(css) &&
+          /\.bub \{[\s\S]*?border-radius: 8px/.test(css) && css.includes("0 2px 8px rgba(0, 0, 0, .12)"));
+      }
+    }
+    // ── 이모티콘 금지: 모든 파일 ──
+    if (sources && sources.files && Object.values(sources.files).every((x) => typeof x === "string")) {
+      // 그림 문자(Extended_Pictographic) + 이모지 표시 선택자 + 아이콘처럼 쓰던 도형(이중 동그라미, 검은 동그라미 등)
+      const EMOJI = /[\p{Extended_Pictographic}\u{FE0F}\u{25CE}\u{25CF}\u{25C9}\u{2B24}]/u;
+      const bad = Object.entries(sources.files).filter(([, txt]) => EMOJI.test(txt))
+        .map(([f, txt]) => f + ":" + txt.match(EMOJI)[0].codePointAt(0).toString(16));
+      check("이모티콘 없음: 화면·코드·설정·테스트·README 파일 전부", bad.length === 0, bad.join(" "));
     } else {
-      skip("화면 소스 검사(글 설명 없음) — index.html/app.js 를 못 읽음 (웹 서버로 열기)");
+      skip("이모티콘 검사 — 파일을 못 읽음 (웹 서버로 열기)");
     }
 
     // ════════════════ 실시간 값 + 신호표 ════════════════
@@ -802,10 +835,10 @@
         cwc("gangseoNorth").lat === 37.54812 && cwc("gangseoSouth").lat === 37.5478 &&
         cwc("sideWest").lon === 126.83618 && cwc("sideEast").lon === 126.83653 &&
         cwc("sideWest").lat === 37.54796 && cwc("daiso").lat === 37.54949 && cwc("church915").lat === 37.54597);
-      check("config 좌표: 강서로 횡단보도 양 끝 = 서쪽 인도 126.83625 ↔ 동쪽 인도 126.83647",
+      check("config 좌표: 강서로 횡단보도 양 끝 = 서쪽 인도 126.83625 - 동쪽 인도 126.83647",
         ["daiso", "gangseoNorth", "gangseoSouth", "church915", "myeongdeokSouth", "naebalsan"].every((k) =>
           cwc(k).ends[0][1] === 126.83625 && cwc(k).ends[1][1] === 126.83647 && cwc(k).ends[0][0] === cwc(k).lat));
-      check("config 좌표: 옆길 횡단보도는 남↔북 (양 끝 경도 같음, 위도 다름)",
+      check("config 좌표: 옆길 횡단보도는 남-북 (양 끝 경도 같음, 위도 다름)",
         ["sideWest", "sideEast"].every((k) => cwc(k).axis === "ns" && cwc(k).ends[0][1] === cwc(k).ends[1][1] &&
           cwc(k).ends[0][0] > cwc(k).ends[1][0]));
       check("config: 교회는 동쪽 인도 쪽", CFG.church.lon >= 126.83647);
