@@ -203,6 +203,30 @@
     return { paramsAt, stateAt };
   }
 
+  /** 실시간 남은 시간이 "모름"인지: 없음, 또는 300초 이상 (J2735 36001 = 모름, 0.1초 단위 3000 이상) */
+  function isUnknownRemaining(sec) {
+    return sec === null || sec === undefined || !Number.isFinite(Number(sec)) || Number(sec) >= 300;
+  }
+
+  /**
+   * 남은 시간 없이 상태(초록/빨강)만 받았을 때의 신호 모델.
+   * 이때도 신호는 평소 박자대로 돌고 남은 숫자만 안 보내는 것(1091 13일치: 초록 시작이 신호표와 1초 안 89%)이라
+   *  - 그 시각 신호표 예측 상태 == 받은 상태 → 신호표 예측을 그대로 (stateCheck "match", 화면에 작게 "예상")
+   *  - 다르거나 신호표 구간이 없음 → "신호 시간 모름": source "none" (경로는 최악 대기), 알약은 받은 색 + "?"
+   * base: makeSignalModel(...) (이어서 계산 없이), obs: { state: "green"|"red", sod: 받은 시각(하루 중 초) }
+   * 남은 시간을 모르는 값은 기준점(이어서 계산)에 쓰지 않음
+   */
+  function stateOnlyModel(base, obs) {
+    const pred = base.stateAt(obs.sod);
+    const match = pred.source === "table" && (pred.isGreen ? "green" : "red") === obs.state;
+    if (match) return { paramsAt: base.paramsAt, stateAt: base.stateAt, stateCheck: "match" };
+    return {
+      stateCheck: "mismatch", obsState: obs.state,
+      paramsAt: (t) => Object.assign({}, base.paramsAt(t), { source: "none", unknownTime: true }),
+      stateAt: (t) => Object.assign(base.stateAt(t), { source: "none", reliable: false, unknownTime: true }),
+    };
+  }
+
   /**
    * 모델로 "언제 건너기 시작하는지" 계산합니다.
    * 규칙: 초록불이고 남은 초록불 ≥ need(건너는 시간 + 여유) 이면 바로 건넘.
@@ -222,6 +246,7 @@
         const w = worst ? worstWait(p.params) : expectedWait(p.params);
         return {
           ok: true, crossStart: t + w, wait: t + w - arriveSod, source: "none", unreliable: true,
+          unknownTime: !!p.unknownTime,   // 상태만 받고 신호표와 달라 "신호 시간 모름"
           arrivalState: arrivalState || { isGreen: false, remaining: 0, nextGreenStart: t + w },
           missedShortGreen: false,
         };
@@ -460,7 +485,7 @@
   Object.assign(C, {
     mod, kstSecondsOfDay, kstDow, dayTypeOf, kstDateString,
     scheduleDirection, isActuatedDir, scheduleSegment, nextSegmentStart, segmentEndAfter, scheduleHint,
-    signalStateAt, expectedWait, worstWait, makeSignalModel, crossingWithModel,
+    signalStateAt, expectedWait, worstWait, makeSignalModel, crossingWithModel, isUnknownRemaining, stateOnlyModel,
     liveKey, obsEvent, estimateCycle, updateTrack, chainFromTrack,
     pollIntervalFor, countForDate, addCallCount, canCallApi,
   });

@@ -284,3 +284,5 @@ input[type="text"] {
 .crosshair::after { top: 13px; left: 0; height: 2px; width: 28px; }
 .switch-row { display: flex; align-items: center; gap: 10px; font-size: 17px; font-weight: 600; margin: 4px 0; }
 .switch-row input { width: 22px; height: 22px; accent-color: var(--blue); }
+.pill .est { font-size: 10px; font-weight: 600; color: var(--sub); margin-left: -2px; }
+.pill.big .est { font-size: 14px; }

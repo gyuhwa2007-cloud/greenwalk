@@ -61,6 +61,7 @@
   const S = {
     table: null,
     sig: {},               // "id:DIR" → 관측 기록(track): 기준점·연속 검증 수 (signal.js updateTrack)
+    stateObs: {},          // "id:DIR" → { t, state } 남은 시간 "모름"(36001)으로 상태만 받은 것
     clockOffsetMs: 0,
     api: { status: "idle", badCode: null },
     // nextDue: 교차로별 다음 확인 시각 (안내 모드에서만 씀)
@@ -263,6 +264,12 @@
     S.liveFailed = !ok;
     S.phase = "results";
     show("main");
+    // 처음 지도: 지도 크기가 잡힌 뒤 추천 경로 전체(집 → 교회)가 보이게 한 번 더 맞춤
+    setTimeout(() => {
+      if (!S.map || S.phase !== "results") return;
+      S.map.invalidateSize();
+      if (S.sel.fittedId) A.fitRoute(S.sel.fittedId);
+    }, 300);
   }
   $("btn-depart").addEventListener("click", depart);
 
@@ -800,7 +807,7 @@
       const isBest = !!best && r.route.id === best.route.id;
       const s = C.routeSummary(r, isBest);
       const tags = (s.homeBased ? '<span class="tag">집 출발 기준</span>' : "") +
-        (s.noinfo ? '<span class="tag">정보 없음 포함</span>' : "");
+        (s.unknownTime ? '<span class="tag">신호 시간 모름</span>' : s.noinfo ? '<span class="tag">정보 없음 포함</span>' : "");
       return `<button class="rcard${r.route.id === selId ? " sel" : ""}" data-route="${esc(r.route.id)}" role="option" aria-selected="${r.route.id === selId}">
         <div class="rc-label${isBest ? " best" : ""}">${esc(s.title)}</div>
         <div class="rc-time">${A.ICON_WALKER}<b>${s.minutes}</b><span>분</span></div>

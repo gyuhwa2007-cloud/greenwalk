@@ -103,7 +103,8 @@
     if (!S.map) return;
     const r = ROUTES.find((x) => x.id === id);
     if (!r || !r.path) return;
-    const pts = r.path.slice();
+    // 출발하기 뒤(안내 모드 아님): 집 → 시작점(골목길·기록)까지 포함해 집 → 교회 전체가 보이게
+    const pts = (S.mode !== "guide" ? homePrefix(r) || [] : []).concat(r.path);
     const p = A.usablePos();
     if (p && A.nearRoute(r.path, p)) pts.push([p.lat, p.lon]);
     const sheet = S.mode === "guide" ? $("guide-bottom") : $("sheet");
@@ -207,15 +208,20 @@
 
   /** 횡단보도 하나의 지금 신호: 색, 남은 초, 출처(live / chain / table, 정보 없음이면 noinfo) */
   function signalNow(cw, nowSod, M) {
-    const st = S.table ? M.modelFor(cw.crosswalk_id, cw.direction).stateAt(nowSod) : null;
+    const model = S.table ? M.modelFor(cw.crosswalk_id, cw.direction) : null;
+    // 남은 시간 "모름"으로 상태만 받았고 신호표와 다름 → 받은 색 + "?"
+    if (model && model.stateCheck === "mismatch") return { tone: model.obsState, sec: null, unknown: true };
+    const st = model ? model.stateAt(nowSod) : null;
     if (!st || st.source === "none") return { tone: "gray", sec: null, noinfo: true };
     const sec = st.isGreen ? st.remaining : st.nextGreenStart - nowSod;
-    return { tone: st.isGreen ? "green" : "red", sec: Math.max(0, Math.ceil(sec - 1e-6)), source: st.source };
+    return { tone: st.isGreen ? "green" : "red", sec: Math.max(0, Math.ceil(sec - 1e-6)), source: st.source,
+      estimated: model.stateCheck === "match" };   // 상태는 실시간과 맞고 숫자는 신호표 → 작게 "예상"
   }
-  /** 알약 안 글자: "23초" / 정보 없음 "–" */
-  const pillText = (s) => (s.noinfo ? "–" : `${s.sec}초`);
-  /** 신호 알약 (색 점 + 남은 초) — 지도 위 작은 것, 안내 카드의 큰 것 같이 씀 */
-  const pillHtml = (s, cls, tag) => `<${tag} class="${cls}"><i class="dot ${s.tone}"></i>${pillText(s)}</${tag}>`;
+  /** 알약 안 글자: "23초" / 정보 없음 "–" / 시간 모름 "?" */
+  const pillText = (s) => (s.noinfo ? "–" : s.unknown ? "?" : `${s.sec}초`);
+  /** 신호 알약 (색 점 + 남은 초, 상태만 맞춘 신호표 값이면 작게 "예상") — 지도 위 작은 것, 안내 카드의 큰 것 같이 씀 */
+  const pillHtml = (s, cls, tag) =>
+    `<${tag} class="${cls}"><i class="dot ${s.tone}"></i>${pillText(s)}${s.estimated ? '<small class="est">예상</small>' : ""}</${tag}>`;
 
   /** 도착 핀이 화면에서 차지하는 네모 */
   function pinRect() {
@@ -248,7 +254,8 @@
       const sel = routeKeys.has(key);
       const html = pillHtml(s, sel ? "pill sel" : "pill", "div");
       const h = sel ? 26 : 20;
-      const w = textWidth(pillText(s), 700, sel ? 15 : 12) + (sel ? 10 + 5 + 17 : 8 + 5 + 13) + 2;
+      const w = textWidth(pillText(s), 700, sel ? 15 : 12) + (sel ? 10 + 5 + 17 : 8 + 5 + 13) + 2 +
+        (s.estimated ? textWidth("예상", 600, 10) + 3 : 0);
       const side = pillSide(cw, w, h);
       if (m.html !== html || m.side !== side) {
         m.html = html;
@@ -272,14 +279,7 @@
     if (key === S.homeKey) return;
     S.homeKey = key;
     S.homeLayer.clearLayers();
-    // 안내 모드에서는 집 연결선(기록·골목길·점선)을 그리지 않음
-    if (rec.length >= 2 && !guide) {
-      const pts = C.recordToRoute(rec, r && r.path ? r.path[0] : null, 30);
-      if (pts.length >= 2) {
-        L.polyline(pts, { pane: "routesDim", color: BLUE, weight: 5, opacity: 0.85, interactive: false,
-          lineCap: "round", lineJoin: "round" }).addTo(S.homeLayer);
-      }
-    }
+    // 집 아이콘만 (집 → 시작점 선은 drawRoutes 가 경로 선과 함께 그림)
     if (home) {
       L.marker([home.lat, home.lon], { keyboard: false, interactive: false, zIndexOffset: 800,
         icon: L.divIcon({ className: "home-icon", html: ICON_HOME, iconSize: [34, 34], iconAnchor: [17, 17] }) })
@@ -287,12 +287,31 @@
     }
   }
 
+  /**
+   * 집 → 이 경로 첫 지점 선 (안내 모드에서는 없음):
+   *  걸은 길 기록(집 → 강서로 부분)이 있으면 그것이 우선 → 집에 있으면 저장된 골목길(OSRM) → 없으면 null(직선 점선)
+   *  byRecord 는 선택한 경로에만 씀 (기록은 한 줄이라)
+   */
+  function homePrefix(r, opts) {
+    const o = opts || {};
+    if (S.mode === "guide" || !r || !r.path || !r.path.length) return null;
+    if (o.sel !== false) {
+      const rec = A.loadRecord();
+      if (rec.length >= 2) {
+        const pts = C.recordToRoute(rec, r.path[0], 30);
+        if (pts.length >= 2) return pts;
+      }
+    }
+    const pos = A.usablePos();
+    const origin = C.dashOrigin(A.loadHome(), pos, r.path, CFG.GPS_MAX_FROM_START_M);
+    return origin && origin.from === "home" ? A.homeLeg(r.path[0]) : null;
+  }
+
   /** 경로 선·말풍선 그리기: 선택한 경로만 강조, 안내 모드에서는 선택한 경로만 */
   function drawRoutes(results, bestId, selId) {
     if (!S.map) return;
     const pos = A.usablePos();
     const home = A.loadHome();
-    const hasRecord = A.loadRecord().length >= 2;
     drawHome(selId);
     S.arrowPath = [];
     for (const r of ROUTES) {
@@ -308,16 +327,20 @@
       // 집 → 이 경로 첫 지점 (안내 모드에서는 안 그림, GPS 가 이미 경로 위여도 안 그림)
       //  선택한 경로에 걸은 길 기록이 있으면 기록이 우선 → 집에 있으면 저장된 골목길 실선 → 없으면 직선 점선
       //  (GPS 가 집 밖 1.5km 안이면 GPS → 첫 지점 직선 점선)
-      const o = usable && S.mode !== "guide" && !(sel && geo.dashed === null && near)
+      //  선택한 경로: 그 선을 경로 선 앞에 붙여 집 → 교회 전부 파란 실선(흰 테두리) + 화살표
+      //  선택 안 된 경로: 골목길만 연한 회색 (기록은 선택한 경로에만)
+      const onPath = sel && geo.dashed === null && near;
+      const o = usable && S.mode !== "guide" && !onPath
         ? C.dashOrigin(home, pos, r.path, CFG.GPS_MAX_FROM_START_M) : null;
-      const byRecord = sel && hasRecord;
-      const leg = o && o.from === "home" && !byRecord ? A.homeLeg(r.path[0]) : null;
-      L1.leg.setLatLngs(leg || []).setStyle(sel ? { color: BLUE, weight: 5 } : { color: "#A8B5C8", weight: 4 }).addTo(S.map);
-      L1.dash.setLatLngs(o && !leg && !byRecord ? [[o.lat, o.lon], r.path[0]] : []).addTo(S.map);
+      const prefix = usable && !onPath ? homePrefix(r, { sel }) : null;
+      L1.leg.setLatLngs(!sel && prefix ? prefix : []).addTo(S.map);
+      L1.dash.setLatLngs(o && !prefix ? [[o.lat, o.lon], r.path[0]] : []).addTo(S.map);
       if (sel) {
-        L1.outline.setLatLngs(geo.solid).addTo(S.map);
-        L1.main.setLatLngs(geo.solid).addTo(S.map);
-        S.arrowPath = geo.solid;
+        const full = prefix ? prefix.concat(geo.solid) : geo.solid;
+        L1.outline.setLatLngs(full).addTo(S.map);
+        L1.main.setLatLngs(full).addTo(S.map);
+        L1.prefixLen = prefix ? prefix.length : 0;
+        S.arrowPath = full;
       } else {
         L1.outline.remove(); L1.main.remove();
       }
@@ -335,5 +358,5 @@
     drawArrows();
   }
 
-  Object.assign(A, { ICON_WALKER, ICON_HOME, initMap, drawMe, fitRoute, signalNow, pillHtml, updateMarkers, drawRoutes });
+  Object.assign(A, { ICON_WALKER, ICON_HOME, homePrefix, initMap, drawMe, fitRoute, signalNow, pillHtml, updateMarkers, drawRoutes });
 })();

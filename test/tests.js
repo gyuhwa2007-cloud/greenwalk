@@ -601,8 +601,9 @@
         h.includes("cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.css"));
       check("디자인: 도착 핀(빨간 물방울 + 흰 글씨 '도착'), 걷는 사람 아이콘, 진행 방향 화살표",
         /ICON_PIN[\s\S]{0,400}#F04452[\s\S]{0,300}도착/.test(a) && a.includes("ICON_WALKER") && a.includes("drawArrows"));
-      check("디자인: 신호 알약에는 '실시간/예상/정보 없음' 글자 없음 (정보 없음 = 회색 동그라미 + '–')",
-        a.includes("const pillText = (s) => (s.noinfo ? \"\u2013\" : `${s.sec}초`);"));
+      check("디자인: 신호 알약 글자 = '23초' / 정보 없음 '–' / 시간 모름 '?' ('실시간' 글자 없음, 상태만 맞춘 신호표 값만 작게 '예상')",
+        a.includes("const pillText = (s) => (s.noinfo ? \"\u2013\" : s.unknown ? \"?\" : `${s.sec}초`);") &&
+        a.includes(`s.estimated ? '<small class="est">예상</small>' : ""`));
       const css = sources.files && sources.files["style.css"];
       if (css) {
         const allowed = new Set(["#1e6fff", "#111", "#8a8f98", "#e5e8eb", "#00a84f", "#f04452", "#fff", "#4e5968"]);
@@ -889,6 +890,35 @@
       const rb1 = CR(routes.find((x) => x.id === "B-1"), realTable, 1.25, H7, { marginSec: 5 });
       check("config: 0m 구간이 있는 B-1 계산됨, 두 번째 도착 = 첫 번째 건넌 직후",
         rb1.ok && near(rb1.steps[3].arrive, rb1.steps[1].crossStart + 28 / 1.25), J(rb1.error || ""));
+    }
+
+    // ════════════════ 남은 시간 "모름"(J2735 36001): 상태만 받기 ════════════════
+    {
+      check("36001: 서버 간추리기 — 남은 시간 3000(300초) 이상은 버리고(null) 상태는 남김",
+        T.csToSec(36001) === null && T.csToSec(3000) === null && near(T.csToSec(2999), 299.9) &&
+        (() => { const sm = T.summarizeSignal([{ itstId: "1091", trsmUtcTime: 1764460805000, wtPdsgRmdrCs: 36001,
+          wtPdsgStatNm: "protected-Movement-Allowed" }], 1091); return sm.peds.WT.state === "green" && sm.peds.WT.remainingSec === null; })());
+      check("36001: 앱 — 남은 시간 없음·300초 이상은 '모름'", C.isUnknownRemaining(null) && C.isUnknownRemaining(3600.1) &&
+        C.isUnknownRemaining(300) && !C.isUnknownRemaining(299.9) && !C.isUnknownRemaining(0));
+      // 표: id 1 X 07시 100초 주기, 0~20초 초록 (06시는 구간 없음)
+      const base = C.makeSignalModel(table, 1, "X");
+      const mMatch = C.stateOnlyModel(base, { state: "green", sod: H7 + 10 });
+      check("36001 + 상태 일치(신호표도 초록) → 신호표 숫자 그대로 ('예상', 정보 있음)", mMatch.stateCheck === "match" &&
+        mMatch.stateAt(H7 + 10).source === "table" && near(mMatch.stateAt(H7 + 10).remaining, 10) && mMatch.stateAt(H7 + 10).reliable);
+      const mBad = C.stateOnlyModel(base, { state: "red", sod: H7 + 10 });
+      check("36001 + 상태 불일치 → '신호 시간 모름' (source none, 받은 색 기억)", mBad.stateCheck === "mismatch" &&
+        mBad.obsState === "red" && mBad.stateAt(H7 + 10).source === "none" && mBad.stateAt(H7 + 10).unknownTime);
+      const mNoSeg = C.stateOnlyModel(base, { state: "green", sod: H7 - 1800 });
+      check("36001 + 그 시각 신호표 구간 없음 → '신호 시간 모름'", mNoSeg.stateCheck === "mismatch");
+      const rt1 = { id: "S", name: "경로 S", segments: [{ type: "walk", label: "w", distance_m: 10 },
+        { type: "crosswalk", key: "k", label: "k", crosswalk_id: 1, direction: "X", length_m: 5 }] };
+      const rM = C.computeRoute(rt1, 1, H7 + 10, { modelFor: () => mMatch, marginSec: 5 });
+      const rB = C.computeRoute(rt1, 1, H7 + 10, { modelFor: () => mBad, marginSec: 5 });
+      const rBw = C.computeRoute(rt1, 1, H7 + 10, { modelFor: () => mBad, marginSec: 5, worst: true });
+      check("36001 경로 계산: 일치 → 정상(최악 대기 아님), 불일치 → 신호 시간 모름(최악 대기로 비교)",
+        rM.ok && !rM.unreliable && rM.compareSod === rM.arriveSod &&
+        rB.ok && rB.unreliable && rB.steps[1].unknownTime && C.routeSummary(rB, false).unknownTime &&
+        near(rB.compareSod, rBw.arriveSod) && rB.compareSod > rB.arriveSod, J([rM.arriveSod, rB.arriveSod, rB.compareSod]));
     }
 
     // ════════════════ /api/signal 간추리기 (가짜 T-Data 응답) ════════════════

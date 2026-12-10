@@ -72,10 +72,16 @@
     const t = Number.isFinite(s.observedAt) && s.observedAt > 0 ? s.observedAt : nowMs;
     let used = 0;
     for (const [dir, p] of Object.entries(s.peds || {})) {
-      if (!((p.state === "green" || p.state === "red") && p.remainingSec != null)) continue; // 꺼짐·알 수 없음
+      if (!(p.state === "green" || p.state === "red")) continue; // 꺼짐·알 수 없음
       used++;
       const k = C.liveKey(s.id, dir);
       const obsSod = nowSod - (nowMs - t) / 1000;
+      // 남은 시간 "모름"(36001 등): 상태만 받아 두고 기준점(이어서 계산)에는 쓰지 않음
+      if (C.isUnknownRemaining(p.remainingSec)) {
+        S.stateObs[k] = { t, state: p.state };
+        continue;
+      }
+      delete S.stateObs[k];
       S.sig[k] = C.updateTrack(S.sig[k], { t, state: p.state, remaining: p.remainingSec },
         hintFor(s.id, dir, dayType, obsSod), { biasSec: CFG.SIGNAL_BIAS_SEC });
     }
@@ -148,6 +154,7 @@
    * 지금 시각 기준 신호 모델 모음 (교차로·방향별, 매초 새로 만듦)
    *  실시간(20초 이내) → 이어서 계산(기준점, 최대 60분·구간 끝까지) → 신호표(요일 종류의 그 시각 구간) → 정보 없음
    *  신호표에 감응식(actuated)으로 표시된 방향은 실시간만 → 없으면 정보 없음
+   *  남은 시간 "모름"으로 상태만 받았으면 신호표와 비교: 같으면 신호표("예상"), 다르면 "신호 시간 모름"(?)
    */
   function signalModels(nowMs, nowSod) {
     const dayType = C.dayTypeOf(C.kstDow(nowMs));
@@ -159,6 +166,11 @@
         table: S.table, id, dir, dayType, freshSec: CFG.LIVE_MAX_AGE_SEC, maxSec: CFG.ANCHOR_MAX_SEC,
         liveOnly: C.isActuatedDir(S.table, id, dir), hint: hintFor(id, dir, dayType, nowSod) });
       cache[k] = C.makeSignalModel(S.table, id, dir, { chain, dayType });
+      // 남은 시간 없이 상태만 받은 지 20초 안이고 이어서 계산이 없으면: 신호표와 상태가 맞나 확인
+      const so = S.stateObs[k];
+      if (!chain && so && nowMs - so.t <= CFG.LIVE_MAX_AGE_SEC * 1000) {
+        cache[k] = C.stateOnlyModel(cache[k], { state: so.state, sod: nowSod - (nowMs - so.t) / 1000 });
+      }
       return cache[k];
     }
     return { modelFor };

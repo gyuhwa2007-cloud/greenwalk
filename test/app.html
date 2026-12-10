@@ -85,7 +85,8 @@
               peds[d] = i % 2 ? { state: "red", remainingSec: 30 + i } : { state: "green", remainingSec: 18 + i };
             });
             return Promise.resolve(json({ serverNow: now, signals: ids.map((id) =>
-              __T.apiMode === "errors" ? { id, error: "unavailable" } : { id, observedAt: now, peds }) }));
+              __T.apiMode === "errors" ? { id, error: "unavailable" }
+                : { id, observedAt: now, peds: __T.pedsFor ? __T.pedsFor(id) : peds }) }));
           }
           if (u.includes("routing.openstreetmap.de")) {
             if (__T.routeMode === "fail") return Promise.resolve(json({ code: "Error" }, 500));
@@ -177,11 +178,36 @@
       check("지도: 집 아이콘 + 저장된 골목길 실선 (받아 둔 경로는 점선 없음)", !!D.querySelector(".home-icon svg") &&
         ls.some((l) => l.leg.getLatLngs().length >= 3) && ls.every((l) => !(l.leg.getLatLngs().length && l.dash.getLatLngs().length)),
         ls.map((l) => l.leg.getLatLngs().length + "/" + l.dash.getLatLngs().length).join(" "));
-      check("지도: 선택한 경로는 걸은 길 기록이 우선 (골목길·점선 대신 기록 실선)", (() => {
-        const sl = S.lines[D.querySelector(".rcard.sel").dataset.route];
+      const selLine = () => S.lines[S.sel.fittedId];
+      const near6 = (ll, lat, lon) => Math.abs(ll.lat - lat) < 1e-6 && Math.abs(ll.lng - lon) < 1e-6;
+      check("지도: 선택한 경로는 걸은 길 기록이 우선 (기록 → 경로가 한 줄 파란 실선, 골목길·점선 없음)", (() => {
+        const sl = selLine(), m = sl.main.getLatLngs();
         return sl.leg.getLatLngs().length === 0 && sl.dash.getLatLngs().length === 0 &&
-          S.homeLayer.getLayers().some((x) => x instanceof F.L.Polyline);
+          near6(m[0], RECORD[0][0], RECORD[0][1]) && sl.outline.getLatLngs().length === m.length;
       })());
+      // 처음 지도에 추천 경로 전체(집 → 교회)가 보임: 선택 경로 선의 모든 점이 지도 안(아래 카드 위)에
+      {
+        const m = selLine().main.getLatLngs();
+        const W = D.getElementById("map").clientWidth, top = $("sheet").getBoundingClientRect().top;
+        const out = m.map((ll) => S.map.latLngToContainerPoint(ll)).filter((q) => q.x < 0 || q.x > W || q.y < 0 || q.y > top);
+        check("출발하기 뒤 처음 지도: 추천 경로 전체(집 → 교회)가 화면 안 (카드에 가리지 않음)", m.length > 2 && out.length === 0 &&
+          S.sel.fittedId === S.best.id, out.length + "/" + m.length);
+      }
+      // 기록이 없으면: 선택한 경로는 골목길부터 파란 실선(흰 테두리), 선택 안 된 경로의 골목길만 연한 회색
+      F.localStorage.removeItem("greenwalk.walkRecord");
+      F.localStorage.setItem("greenwalk.recordOn", "0");
+      await sleep(1300);
+      {
+        const sl = selLine(), m = sl.main.getLatLngs();
+        const r0 = F.GreenWalkApp.ROUTES.find((r) => r.id === S.sel.fittedId);
+        check("선택한 경로: 집 → 시작점 골목길도 파란 실선(흰 테두리)으로 경로와 한 줄", near6(m[0], HOME.lat, HOME.lon) &&
+          m.length >= r0.path.length + 3 && sl.main.options.color === "#1E6FFF" && sl.outline.getLatLngs().length === m.length &&
+          sl.outline.options.color === "#fff" && sl.leg.getLatLngs().length === 0, m.length);
+        const others = Object.values(S.lines).filter((l) => l !== sl && l.leg.getLatLngs().length);
+        check("선택 안 된 경로의 골목길만 연한 회색", others.length > 0 && others.every((l) => l.leg.options.color === "#A8B5C8"), others.length);
+      }
+      F.localStorage.setItem("greenwalk.walkRecord", JSON.stringify(RECORD));
+      F.localStorage.setItem("greenwalk.recordOn", "1");
       check("출발하기: 길찾기 서버 호출 없음", routing().length === 0);
       check("지도 출처에 '경로: OSRM / FOSSGIS'", /경로: OSRM \/ FOSSGIS/.test(D.querySelector(".leaflet-control-attribution").textContent));
       const pinR = D.querySelector(".pin-icon").getBoundingClientRect();
@@ -214,7 +240,8 @@
       check("안내 모드: 음성 버튼(스피커 SVG), 기본 켬", !!$("btn-voice").querySelector("svg") && $("btn-voice").getAttribute("aria-pressed") === "true");
       check("안내 모드: 큰 안내 문구가 보임", !$("guide-panel").hidden && $("gp-text").textContent.length > 0);
       check("안내 모드: 집 연결선(점선·골목길·기록) 없음", Object.values(S.lines).every((l) => l.dash.getLatLngs().length === 0 &&
-        l.leg.getLatLngs().length === 0) && !S.homeLayer.getLayers().some((x) => x instanceof F.L.Polyline));
+        l.leg.getLatLngs().length === 0) && !S.homeLayer.getLayers().some((x) => x instanceof F.L.Polyline) &&
+        !selLine().main.getLatLngs().some((ll) => Math.abs(ll.lat - HOME.lat) < 2e-4 && Math.abs(ll.lng - HOME.lon) < 2e-4));
       check("안내 모드: 길찾기 서버 호출 없음", routing().length === 0);
       if (stop === "guide") { window.__stageDone = true; return; }
 
@@ -241,6 +268,49 @@
       check("실시간 오류만 오면: '실시간 연결 실패 · 신호표로 계산' 알림 + '예상'", !$("live-fail").hidden &&
         /실시간 연결 실패 · 신호표로 계산/.test($("live-fail").textContent) && !/실시간/.test($("live-badge").textContent),
         $("live-badge").textContent);
+
+      // ════ 6-1. 남은 시간 "모름"(36001): 상태만 받기 ════
+      {
+        const AS = F.GreenWalkApp.S, FC = F.GreenWalkCalc, FCFG = F.GREENWALK_CONFIG;
+        const now = Date.now(), nowSod = FC.kstSecondsOfDay(new Date(now));
+        const dayType = FC.dayTypeOf(FC.kstDow(now));
+        const tablePred = (id, d) => FC.makeSignalModel(AS.table, id, d, { dayType }).stateAt(nowSod);
+        const BAD = 1091; // ② 1091: 신호표와 다른 상태를 보냄 → "?"
+        T.pedsFor = (id) => {
+          const out = {};
+          for (const cw of Object.values(FCFG.crosswalks).filter((c) => Number(c.crosswalk_id) === id)) {
+            const pr = tablePred(id, cw.direction);
+            const same = pr.source === "table" ? (pr.isGreen ? "green" : "red") : "green";
+            const st = id === BAD ? (same === "green" ? "red" : "green") : same;
+            out[cw.direction] = { state: st, remainingSec: id === BAD ? null : 3600.1 }; // null(새 서버)·3600.1(옛 값) 둘 다 "모름"
+          }
+          return out;
+        };
+        T.apiMode = "ok";
+        AS.sig = {}; AS.stateObs = {};
+        $("btn-recalc").click();
+        await until(() => !$("btn-recalc").disabled && Object.keys(AS.stateObs).length > 0, 9000);
+        await sleep(1300);
+        check("36001: 남은 시간 '모름'은 이어서 계산(기준점)에 쓰지 않고 상태만 받아 둠",
+          Object.keys(AS.sig).length === 0 && Object.keys(AS.stateObs).length >= 6, Object.keys(AS.sig).join(","));
+        const keys = Object.keys(FCFG.crosswalks);
+        const good = keys.filter((k) => Number(FCFG.crosswalks[k].crosswalk_id) !== BAD &&
+          tablePred(FCFG.crosswalks[k].crosswalk_id, FCFG.crosswalks[k].direction).source === "table");
+        if (good.length) {
+          check("36001 + 상태가 신호표와 같음 → 신호표 남은 초 + 작게 '예상'", good.every((k) =>
+            /\d+초<small class="est">예상<\/small>/.test(AS.markers[k].html)), good.map((k) => AS.markers[k].html).join(" "));
+        } else {
+          check("36001 + 상태 일치 (지금 시각 신호표 구간이 없어 앱에서는 건너뜀, 계산 테스트에서 확인)", true);
+        }
+        const badKeys = keys.filter((k) => Number(FCFG.crosswalks[k].crosswalk_id) === BAD);
+        check("36001 + 상태가 신호표와 다름 → 받은 색 동그라미 + '?'", badKeys.length > 0 && badKeys.every((k) =>
+          /<i class="dot (green|red)"><\/i>\?</.test(AS.markers[k].html)), badKeys.map((k) => AS.markers[k].html).join(" "));
+        const withBad = AS.results.filter((r) => r.ok && r.steps.some((x) => x.type === "crosswalk" && x.crosswalkId === BAD));
+        check("36001 + 다름 → 그 횡단보도를 지나는 경로는 '신호 시간 모름'(최악 대기 비교) + 카드 태그",
+          withBad.length > 0 && withBad.every((r) => r.unreliable && r.steps.some((x) => x.unknownTime)) &&
+          [...D.querySelectorAll(".rcard .tag")].some((e) => e.textContent === "신호 시간 모름"), withBad.length);
+        T.pedsFor = null;
+      }
 
       // ════ 7. 설정: 주소로 찾기 (Nominatim 에는 주소 글자만) ════
       $("btn-settings").click();

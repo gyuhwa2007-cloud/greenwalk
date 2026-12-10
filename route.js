@@ -83,7 +83,7 @@
           type: "crosswalk", key: seg.key, label: seg.label, short: seg.short || seg.label,
           crosswalkId: seg.crosswalk_id, direction: seg.direction, length: len,
           arrive: t, crossStart: r.crossStart, wait: r.wait, crossSec,
-          source: r.source, unreliable: !!r.unreliable,
+          source: r.source, unreliable: !!r.unreliable, unknownTime: !!r.unknownTime,
           arrivalState: r.arrivalState, missedShortGreen: r.missedShortGreen,
         });
         totalWait += r.wait;
@@ -205,6 +205,8 @@
       // 카드 한 줄: "17:38 도착 · 신호 횡단보도 2 · 대기 1분 13초" (신호 없는 횡단보도는 걷기 구간에 들어 있음)
       metaText: `${arriveText} · 신호 횡단보도 ${cws} · 대기 ${wait}`,
       noinfo: !!result.unreliable,
+      // 상태만 받고 신호표와 달라 남은 시간을 모르는 횡단보도가 있음 → 카드 태그 "신호 시간 모름"
+      unknownTime: (result.steps || []).some((s) => s.unknownTime),
       homeBased: !!result.homeBased,   // GPS 대신 config 거리(집 출발 기준)로 계산
     };
   }
