@@ -145,6 +145,7 @@
       check("첫 화면: 집 저장 후 다시 켜짐, 실시간 호출은 여전히 0회", !$("btn-depart").disabled && api().length === 0);
       check("골목길: 이미 받아 둔 집이면 앱을 열어도 길찾기 서버를 부르지 않음", routing().length === 0, routing().length);
       if (stop === "cover") { window.__stageDone = true; return; }
+      if (stop === "settings") { $("btn-cover-settings").click(); window.__stageDone = true; return; }
 
       // ════ 2. 출발하기: 제자리여도 5곳 1회 → "실시간" ════
       $("btn-depart").click();
@@ -312,13 +313,37 @@
         T.pedsFor = null;
       }
 
-      // ════ 7. 설정: 주소로 찾기 (Nominatim 에는 주소 글자만) ════
+      // ════ 7. 설정 화면: 휴대폰 설정 앱 같은 목록 + 아래 시트 ════
       $("btn-settings").click();
+      {
+        const rows = [...D.querySelectorAll("#screen-settings .set-row")];
+        check("설정: 목록형 (내 정보·안내·연결·정보, 한 줄 56px, 오른쪽 현재 값)",
+          [...D.querySelectorAll("#screen-settings .set-h")].map((e) => e.textContent).join(",") === "내 정보,안내,연결,정보" &&
+          rows.length >= 9 && rows.every((r) => Math.round(r.getBoundingClientRect().height) === 56) &&
+          $("v-home").textContent === "저장됨" && $("v-normal").textContent === "4.5 km/h" && $("v-fast").textContent === "5.6 km/h" &&
+          $("v-code").textContent === "저장됨" && /^\d+ \/ 1000$/.test($("usage-count").textContent) && $("set-voice").checked &&
+          /^v\d/.test($("v-data").textContent), rows.map((r) => Math.round(r.getBoundingClientRect().height)).join(","));
+        check("설정: 목록 화면에는 큰 버튼 없음, 시트마다 파란 버튼은 '저장' 하나까지",
+          D.querySelectorAll("#screen-settings main .btn").length === 0 &&
+          [...D.querySelectorAll("#set-sheet [data-sheet]")].every((sh) => [...sh.querySelectorAll(".btn")]
+            .filter((x) => !x.classList.contains("secondary") && !x.classList.contains("danger")).length <= 1) &&
+          !$("btn-legs-refetch") && !$("settings-welcome"));
+        D.querySelector('[data-open="speed"][data-target="normal"]').click();
+        check("설정: 줄을 누르면 아래 시트 (속도 = 숫자 입력 + GPS로 재기 + 저장)", !$("set-sheet").hidden &&
+          $("ss-title").textContent === "평소 속도" && $("manual-kmh").value === "4.5" && !!$("btn-gps-toggle") &&
+          $("btn-speed-save").textContent === "저장" && D.querySelector('[data-sheet="speed"]').hidden === false &&
+          D.querySelector('[data-sheet="home"]').hidden === true);
+        $("btn-ss-close").click();
+      }
+
+      // ════ 7-0. 주소로 찾기 (Nominatim 에는 주소 글자만) ════
+      D.querySelector('[data-open="home"]').click();
       $("home-addr").value = "화곡동 테스트";
       $("btn-home-addr").click();
-      await until(() => !$("home-pick").hidden, 4000);
+      await until(() => /이 위치가 맞나요/.test($("home-pick-q").textContent), 4000);
       check("주소로 찾기: 핀 + '이 위치가 맞나요?' 확인 뒤 저장, 주소 글자는 지움",
-        /이 위치가 맞나요/.test($("home-pick-q").textContent) && $("home-addr").value === "" && !!$("home-map").querySelector(".home-icon"));
+        !$("set-sheet").hidden && /이 위치가 맞나요/.test($("home-pick-q").textContent) && $("home-addr").value === "" &&
+        !!$("home-map").querySelector(".home-icon"));
       $("btn-home-here").click();
       const saved = F.localStorage.getItem("greenwalk.home");
       check("주소로 찾기: 좌표만 저장 (주소 글자 없음)", /^\{"lat":[\d.]+,"lon":[\d.]+\}$/.test(saved) && !/화곡/.test(saved), saved);
@@ -327,29 +352,37 @@
         nom[0].url.startsWith("https://nominatim.openstreetmap.org/search?format=json&countrycodes=kr") &&
         new URL(nom[0].url).searchParams.get("q") === "화곡동 테스트", nom.map((r) => r.url).join(" "));
 
-      // ════ 7-1. 집 저장 → 골목길 한 번 (시작점마다 1회, 좌표만) ════
+      // ════ 7-1. 집 저장 → 골목길 바로 한 번 (시작점마다 1회, 좌표만, 안내 없이) ════
       const NS = STARTS.length;
-      await until(() => routing().length === NS && !$("btn-legs-refetch").disabled, 8000);
+      await until(() => routing().length === NS, 8000);
+      await sleep(300);
       const nh = JSON.parse(saved);
       check(`골목길: 집 저장 때 시작점마다 한 번 (${NS}회), 주소는 집·시작점 좌표만`, routing().length === NS && routing().every((r, i) =>
         r.url === GC.osrmFootUrl(nh, STARTS[i]) && r.headers === "" && r.body === ""), routing().map((r) => r.url).join(" "));
       const st1 = JSON.parse(F.localStorage.getItem("greenwalk.homeLegs"));
-      check("골목길: 받은 선은 localStorage 에 저장 (새 집 기준)", GC.sameHome(st1.home, nh) &&
-        Object.values(st1.legs).every((x) => Array.isArray(x) && x.length >= 3) && /받음/.test($("legs-status").textContent));
-      // 실패하면 직선 점선
+      check("골목길: 받은 선은 localStorage 에 저장 (새 집 기준), 사용자 안내 없음", GC.sameHome(st1.home, nh) &&
+        Object.values(st1.legs).every((x) => Array.isArray(x) && x.length >= 3) && !/골목길/.test($("home-msg").textContent));
+      // 실패하면 직선 점선 (현재 위치로 집을 다시 저장, 길찾기 서버 실패)
+      await sleep(900);
       T.routeMode = "fail";
-      $("btn-legs-refetch").click();
-      await until(() => routing().length === 2 * NS && !$("btn-legs-refetch").disabled, 8000);
+      T.setPos(nh.lat + 0.001, nh.lon, 8);
+      D.querySelector('[data-open="home"]').click();
+      $("btn-home-gps").click();
+      await until(() => routing().length === 2 * NS, 8000);
+      await sleep(300);
+      const nh2 = JSON.parse(F.localStorage.getItem("greenwalk.home"));
       const st2 = JSON.parse(F.localStorage.getItem("greenwalk.homeLegs"));
-      check("골목길 다시 받기: 실패하면 선 없음(null)으로 저장 + 안내", routing().length === 2 * NS &&
-        Object.values(st2.legs).every((x) => x === null) && /직선 점선/.test($("home-msg").textContent), $("home-msg").textContent);
-      T.setPos(nh.lat, nh.lon, 8);
+      check("골목길: 실패하면 선 없음(null)으로 저장, 안내 없이 조용히", routing().length === 2 * NS && GC.sameHome(st2.home, nh2) &&
+        Object.values(st2.legs).every((x) => x === null) && !/골목길|직선/.test($("home-msg").textContent), $("home-msg").textContent);
+      T.setPos(nh2.lat, nh2.lon, 8);
+      await sleep(900);
       $("btn-back").click();
       await sleep(1800);
       const ls2 = Object.values(F.GreenWalkApp.S.lines);
       check("골목길 실패 → 지금처럼 직선 점선", ls2.every((l) => l.leg.getLatLngs().length === 0) &&
         ls2.some((l) => l.dash.getLatLngs().length === 2), ls2.map((l) => l.leg.getLatLngs().length + "/" + l.dash.getLatLngs().length).join(" "));
       check("골목길: 다른 때(출발하기·안내·화면 갱신)는 길찾기 서버 호출 없음", routing().length === 2 * NS, routing().length);
+      SECRET_STRINGS.push(String(nh2.lat).slice(0, 7), String(nh2.lon).slice(0, 8));
 
       // ════ 8. 개인정보: 집 좌표·걸은 길·GPS 좌표가 길찾기 외 어떤 요청에도 없음 ════
       SECRET_STRINGS.push(String(nh.lat).slice(0, 7), String(nh.lon).slice(0, 8));

@@ -670,6 +670,41 @@
         C.legsToFetch(st0, { lat: 37.56, lon: 126.84 }, starts).length === 2 && C.legsToFetch(st0, null, starts).length === 0 &&
         C.legKey(starts[0]) === "37.549490,126.836250");
 
+      check("골목길 자동 다시 받기: 실패(null)·없는 시작점도, 하루 3번까지",
+        J(C.legsToFetch({ home: st0.home, legs: { [C.legKey(starts[0])]: null } }, st0.home, starts, { includeFailed: true })) === J([starts[0], starts[2]]) &&
+        C.legsToFetch({ home: st0.home, legs: { [C.legKey(starts[0])]: null } }, st0.home, starts).length === 1 &&
+        C.legsRetryAllowed(null, "2026-12-10", 3) && C.legsRetryAllowed({ date: "2026-12-10", count: 2 }, "2026-12-10", 3) &&
+        !C.legsRetryAllowed({ date: "2026-12-10", count: 3 }, "2026-12-10", 3) && C.legsRetryAllowed({ date: "2026-12-09", count: 3 }, "2026-12-10", 3));
+
+      // 골목길 선 정리: 강서로 서쪽 인도선(LON_W) 동쪽(차도 안)으로 들어간 부분 자르기
+      {
+        const LW = CFG.GANGSEO_LON_W;
+        const rts0 = C.resolveRoutes(CFG);
+        const st = rts0.find((r) => r.id === "A").path[0];   // ③ 서쪽 끝 (인도선 위)
+        const dLon = (m) => m / (111320 * Math.cos(st[0] * Math.PI / 180));
+        const dLat = (m) => m / 111320;
+        // 집(서쪽 400m) → 골목 → 강서로 차도 가운데(동쪽 12m)로 들어갔다가 → 꺾여 시작점으로
+        const raw = [[st[0] + dLat(300), LW - dLon(400)], [st[0] + dLat(120), LW - dLon(150)], [st[0] + dLat(40), LW - dLon(20)],
+          [st[0] + dLat(35), LW + dLon(12)], [st[0] + dLat(-5), LW + dLon(12)], [st[0] + dLat(-3), LW + dLon(2)], st];
+        const cl = C.cleanLeg(raw, st, LW);
+        check("골목길 정리: 모든 점이 강서로 서쪽 인도선(LON_W) 서쪽(같거나), 마지막 점 = 시작점",
+          cl.every((q) => q[1] <= LW + 1e-9) && J(cl[cl.length - 1]) === J(st) && J(cl[0]) === J(raw[0]), J(cl));
+        check("골목길 정리: 인도선에 처음 닿는 곳에서 끊고 인도선을 따라 시작점으로 (차도 안 점 없음)",
+          cl.length === 5 && cl[3][1] === LW && near(cl[3][0], st[0] + dLat(40) - (dLat(5) * 20 / 32), 2e-6), J(cl));
+        // 인도선에 안 닿는 선: 가장 가까워진 점에서 인도선까지 옆으로 → 시작점
+        const raw2 = [[st[0] + dLat(200), LW - dLon(300)], [st[0] + dLat(50), LW - dLon(30)], [st[0] + dLat(60), LW - dLon(60)]];
+        const cl2 = C.cleanLeg(raw2, st, LW);
+        check("골목길 정리: 인도선에 안 닿으면 가장 가까워진 점에서 끊고 인도선 → 시작점",
+          cl2.length === 4 && cl2[2][1] === LW && J(cl2[3]) === J(st) && cl2.every((q) => q[1] <= LW + 1e-9), J(cl2));
+        // 시작점 근처 앞뒤로 겹치는 짧은 꺾임(30m 이하) 정리
+        const raw3 = [[st[0] + dLat(200), LW - dLon(200)], [st[0] + dLat(20), LW - dLon(10)], [st[0] + dLat(35), LW - dLon(10)],
+          [st[0] + dLat(15), LW - dLon(10)], [st[0] + dLat(10), LW]];
+        const cl3 = C.cleanLeg(raw3, st, LW);
+        const back = cl3.slice(1, -1).some((q, i) => q[0] > cl3[i][0] + 1e-9); // 남쪽으로 가다 북쪽으로 되돌아감
+        check("골목길 정리: 앞뒤로 되돌아가는 짧은 꺾임(30m 이하) 지움", !back && J(cl3[cl3.length - 1]) === J(st), J(cl3));
+        check("골목길 정리: 집이 인도선 동쪽이면 손대지 않음", J(C.cleanLeg([[st[0], LW + 0.001], st], st, LW)) === J([[st[0], LW + 0.001], st]));
+      }
+
       // 걸은 길 기록
       let rec = [];
       rec = C.addRecordPoint(rec, { lat: 37.55, lon: 126.84, acc: 10, t: 1000 });
@@ -730,6 +765,9 @@
       check("골목길: OSRM 은 ui.js 의 fetchHomeLegs 한 곳에서만, 집 저장·다시 받기·빠진 시작점 때만 (출발하기·안내 아님)",
         (a.match(/C\.osrmFootUrl\(/g) || []).length === 1 && /async function depart\(\)[\s\S]*?\n  \}/.exec(a)[0].indexOf("fetchHomeLegs") === -1 &&
         !/maybePoll[\s\S]{0,40}fetchHomeLegs/.test(a));
+      check("골목길: 앱을 열 때 조용히 다시 받기(하루 3번), '다시 받기' 버튼 없음, 그릴 때 정리(cleanLeg)",
+        /retryHomeLegsOnOpen\(\);/.test(a) && /legsRetryAllowed\(rec, today, LEG_RETRY_PER_DAY\)/.test(a) &&
+        !/btn-legs-refetch/.test(a + h) && /C\.cleanLeg\(line, start, CFG\.GANGSEO_LON_W\)/.test(a));
       check("지도 출처: '경로: OSRM / FOSSGIS'", /addAttribution\('경로: <a [^>]*>OSRM \/ FOSSGIS<\/a>'\)/.test(a));
       check("신호 알약이 도착 핀을 피함 (pillSide)", /function pillSide/.test(a) && /rectsOverlap\([^)]*pin, 2\)/.test(a));
     }

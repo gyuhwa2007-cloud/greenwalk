@@ -77,6 +77,7 @@ window.GREENWALK_CONFIG = {
 
   // 교회 좌표 (지도 표시, 마지막 구간 GPS 거리 계산용) — 위 CHURCH 에서 고치세요
   church: { label: "강서성결교회", lat: CHURCH.lat, lon: CHURCH.lon },
+  GANGSEO_LON_W: GEO.LON_W,     // 강서로 서쪽 인도선 경도 (집 → 시작점 골목길 선을 이 선 서쪽에서 끊음)
   ARRIVE_RADIUS_M: 30,           // 교회에서 이 거리 안에 들어오면 안내를 끝냄(도착)
   DEPART_TIMEOUT_MS: 8000,       // "출발하기" 실시간 확인을 기다리는 최대 시간
 

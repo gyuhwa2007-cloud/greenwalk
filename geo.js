@@ -207,8 +207,70 @@
     const pts = c.filter((q) => Array.isArray(q) && Number.isFinite(q[0]) && Number.isFinite(q[1])).map((q) => [r6(q[1]), r6(q[0])]);
     return pts.length >= 2 ? pts : null;
   }
-  /** 아직 골목길을 받지 않은 시작점 (집이 바뀌었으면 전부, 같으면 저장에 없는 시작점만) */
-  function legsToFetch(store, home, starts) {
+  /**
+   * 골목길 선 정리 (그릴 때마다 적용, 저장된 선도 그대로 정리됨):
+   * OSRM 은 끝점을 강서로 차도 가운데로 잡아 선이 차도 안으로 들어갔다 꺾이므로
+   *  1. 집(강서로 서쪽)에서 출발해 서쪽 인도선(lonW)에 처음 닿는 곳에서 끊음 (안 닿으면 가장 가까워진 점에서)
+   *  2. 거기서 인도선을 따라 경로 시작점까지 이음 → 마지막 점 = 시작점
+   *  3. 앞뒤로 되돌아가는 짧은 꺾임(30m 이하)을 지움
+   * 집이 인도선 동쪽이면(이 앱의 집이 아님) 손대지 않음
+   * line: [[lat, lon], ...] (집 → 시작점), start: [lat, lon]
+   */
+  function cleanLeg(line, start, lonW, opts) {
+    const o = opts || {};
+    const pts = (line || []).filter((q) => Array.isArray(q) && Number.isFinite(q[0]) && Number.isFinite(q[1]));
+    if (pts.length < 2 || !start || !Number.isFinite(lonW) || pts[0][1] >= lonW) return pts;
+    const out = [pts[0]];
+    let cut = null;
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1], b = pts[i];
+      if (b[1] >= lonW) { // 인도선에 닿음 → 닿는 점에서 끊음
+        const u = (lonW - a[1]) / (b[1] - a[1]);
+        cut = [a[0] + (b[0] - a[0]) * u, lonW];
+        break;
+      }
+      out.push(b);
+    }
+    if (!cut) {
+      // 안 닿으면 가장 동쪽(인도선에 가장 가까운) 점에서 끊고 인도선까지 옆으로
+      let k = 0;
+      for (let i = 1; i < out.length; i++) if (out[i][1] > out[k][1]) k = i;
+      out.length = k + 1;
+      cut = [out[k][0], lonW];
+    }
+    out.push(cut);
+    out.push([start[0], start[1]]); // 인도선을 따라 시작점까지 (시작점은 인도선 위)
+    return removeSpikes(out, o.spikeM || 30);
+  }
+
+  /** 앞뒤로 되돌아가는 짧은 꺾임(양쪽 중 짧은 쪽이 limitM 이하) 과 겹친 점을 지움. 처음·마지막 점은 그대로 */
+  function removeSpikes(pts, limitM) {
+    let a = pts.slice();
+    for (let pass = 0; pass < 20; pass++) {
+      let changed = false;
+      const next = [a[0]];
+      for (let i = 1; i < a.length - 1; i++) {
+        const p = next[next.length - 1], b = a[i], c = a[i + 1];
+        const d1 = haversineMeters(p[0], p[1], b[0], b[1]), d2 = haversineMeters(b[0], b[1], c[0], c[1]);
+        const d13 = haversineMeters(p[0], p[1], c[0], c[1]);
+        const dup = d1 < 0.5;
+        const backtrack = Math.min(d1, d2) <= limitM && d13 < 0.6 * (d1 + d2) && d13 + 1e-9 < Math.max(d1, d2);
+        if (dup || backtrack) { changed = true; continue; }
+        next.push(b);
+      }
+      next.push(a[a.length - 1]);
+      a = next;
+      if (!changed) break;
+    }
+    return a;
+  }
+
+  /**
+   * 아직 골목길을 받지 않은 시작점 (집이 바뀌었으면 전부, 같으면 저장에 없는 시작점만)
+   * opts.includeFailed: 받기에 실패한(null, 직선 점선) 시작점도 다시
+   */
+  function legsToFetch(store, home, starts, opts) {
+    const failedToo = !!(opts && opts.includeFailed);
     if (!home) return [];
     const same = store && store.legs && sameHome(store.home, home);
     const seen = new Set();
@@ -216,8 +278,14 @@
       const k = legKey(st);
       if (seen.has(k)) return false;
       seen.add(k);
-      return !same || !(k in store.legs);
+      return !same || !(k in store.legs) || (failedToo && !store.legs[k]);
     });
+  }
+
+  /** 앱을 열 때 골목길 자동 다시 받기: 하루(KST 날짜) max(3)번까지. record = { date, count } */
+  function legsRetryAllowed(record, today, max) {
+    const n = record && record.date === today && Number.isFinite(record.count) ? record.count : 0;
+    return n < (max || 3);
   }
 
   /** 걸은 길 기록에 점 하나 더하기: 정확도 maxAcc(30m) 이내, 앞 점과 minMs(5초) 이상 차이날 때만 */
@@ -252,7 +320,7 @@
   }
 
   Object.assign(C, {
-    cleanHome, dashOrigin, legKey, sameHome, osrmFootUrl, parseOsrmLine, legsToFetch, addRecordPoint, recordToRoute, isArrived,
+    cleanHome, dashOrigin, cleanLeg, legKey, sameHome, osrmFootUrl, parseOsrmLine, legsToFetch, legsRetryAllowed, addRecordPoint, recordToRoute, isArrived,
     haversineMeters, gpsNearRoute, pathFromPosition, updateCrossingTrack,
     pruneSamples, isStationary, rectsOverlap, placeBubbles,
   });

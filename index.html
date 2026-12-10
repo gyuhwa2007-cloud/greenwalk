@@ -125,158 +125,146 @@
   </section>
 
   <!-- ② 설정 (톱니바퀴) -->
-  <section id="screen-settings" class="screen" hidden>
+  <!-- ② 설정 (톱니바퀴): 휴대폰 설정 앱처럼 목록 + 아래에서 올라오는 시트 -->
+  <section id="screen-settings" class="screen settings" hidden>
     <header class="topbar">
       <button id="btn-back" class="icon-btn" aria-label="뒤로">
         <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#111" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
       </button>
       <h1>설정</h1>
     </header>
-    <main>
-      <div id="settings-welcome" class="notice warn" hidden>
-        처음 한 번만: <b>비밀 코드</b>, <b>집 위치</b>, <b>평소 속도</b>를 넣어 주세요.
+    <main class="set-main">
+      <h3 class="set-h">내 정보</h3>
+      <div class="set-group">
+        <button class="set-row" data-open="home"><span class="set-name">집 위치</span><span class="set-val" id="v-home">없음</span><svg class="chev" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#8A8F98" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+        <button class="set-row" data-open="speed" data-target="normal"><span class="set-name">평소 속도</span><span class="set-val" id="v-normal">미설정</span><svg class="chev" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#8A8F98" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+        <button class="set-row" data-open="speed" data-target="fast"><span class="set-name">빠른 걸음 속도</span><span class="set-val" id="v-fast">미설정</span><svg class="chev" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#8A8F98" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
       </div>
 
-      <!-- 비밀 코드 -->
-      <div class="card">
-        <h2>비밀 코드</h2>
-        <p class="muted">실시간 신호를 받을 때 씁니다. 이 휴대폰에만 저장돼요.</p>
-        <input id="code-input" type="password" autocomplete="off" autocapitalize="off" spellcheck="false"
-               placeholder="비밀 코드" />
-        <button id="btn-code-save" class="btn primary">저장</button>
-        <div id="code-msg" class="notice" hidden></div>
-        <div class="usage-row">오늘 호출 수: <b id="usage-count">0 / 1000</b></div>
-        <p class="muted small">이 휴대폰에서 T-Data 를 부른 횟수예요(교차로 1곳 = 1회). 900회를 넘게 되면 그날은 예상값만 써요.</p>
+      <h3 class="set-h">안내</h3>
+      <div class="set-group">
+        <label class="set-row"><span class="set-name">음성 안내</span><input id="set-voice" type="checkbox" class="switch" /></label>
+        <button class="set-row" data-open="guidem"><span class="set-name">안내 시작 거리</span><span class="set-val" id="v-guidem">100 m</span><svg class="chev" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#8A8F98" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+        <label class="set-row"><span class="set-name">걸은 길 기록</span><input id="rec-on" type="checkbox" class="switch" /></label>
       </div>
 
-      <!-- 집 위치 (휴대폰에만 저장, 서버로 보내지 않음) -->
-      <div class="card">
-        <h2>집 위치</h2>
-        <p class="muted">이 휴대폰에만 좌표로 저장돼요. 서버로 보내지 않고, 주소 글자는 저장하지 않아요.</p>
-        <div class="usage-row">집: <b id="home-status">저장 안 됨</b></div>
-        <button id="btn-home-map" class="btn secondary">지도에서 고르기</button>
-        <button id="btn-home-gps" class="btn secondary">현재 위치로 저장</button>
-        <div class="addr-row">
-          <input id="home-addr" type="text" autocomplete="off" placeholder="주소 (예: 화곡동 ○○아파트)" />
-          <button id="btn-home-addr" class="btn secondary">주소로 찾기</button>
-        </div>
-        <div id="home-pick" class="home-pick" hidden>
+      <h3 class="set-h">연결</h3>
+      <div class="set-group">
+        <button class="set-row" data-open="code"><span class="set-name">비밀 코드</span><span class="set-val" id="v-code">없음</span><svg class="chev" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#8A8F98" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+        <div class="set-row static"><span class="set-name">오늘 실시간 호출</span><span class="set-val" id="usage-count">0 / 1000</span></div>
+      </div>
+
+      <h3 class="set-h">정보</h3>
+      <div class="set-group">
+        <button class="set-row" data-open="data"><span class="set-name">신호 데이터</span><span class="set-val" id="v-data">-</span><svg class="chev" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#8A8F98" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+        <button class="set-row" data-open="passed"><span class="set-name">건넌 횡단보도</span><span class="set-val" id="passed-list">없음</span><svg class="chev" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#8A8F98" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+        <button class="set-row" data-open="record"><span class="set-name">걸은 길 저장값</span><span class="set-val" id="rec-count">0개 지점</span><svg class="chev" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#8A8F98" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+        <button class="set-row" data-open="help"><span class="set-name">화면 보는 법</span><span class="set-val" id="v-help"></span><svg class="chev" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#8A8F98" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+      </div>
+    </main>
+
+    <!-- 아래에서 올라오는 시트 (줄을 누르면 그 줄의 내용만 보임) -->
+    <div id="set-backdrop" class="set-backdrop" hidden></div>
+    <div id="set-sheet" class="set-sheet" role="dialog" aria-modal="true" aria-labelledby="ss-title" hidden>
+      <div class="ss-head">
+        <h2 id="ss-title"></h2>
+        <button id="btn-ss-close" class="icon-btn" aria-label="닫기">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#4E5968" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+
+      <div class="ss-body" data-sheet="home">
+        <div id="home-pick" class="home-pick">
           <div class="home-map-wrap">
             <div id="home-map" class="home-map"></div>
             <div class="crosshair" aria-hidden="true"></div>
           </div>
-          <p id="home-pick-q" class="muted small">지도를 길게 누르거나, 가운데 십자에 맞추고 저장하세요</p>
-          <button id="btn-home-here" class="btn primary">여기로 저장</button>
-          <button id="btn-home-cancel" class="btn secondary">취소</button>
+        </div>
+        <p id="home-pick-q" class="ss-note">길게 누르거나 십자에 맞추세요 · 좌표만 이 휴대폰에 저장</p>
+        <div class="ss-btns">
+          <button id="btn-home-gps" class="btn secondary">현재 위치로 저장</button>
+          <button id="btn-home-clear" class="btn danger">지우기</button>
+        </div>
+        <div class="addr-row">
+          <input id="home-addr" type="text" autocomplete="off" placeholder="주소" />
+          <button id="btn-home-addr" class="btn secondary">주소로 찾기</button>
         </div>
         <div id="home-msg" class="notice" hidden></div>
-        <div class="usage-row">집 → 시작점 골목길: <b id="legs-status">없음</b></div>
-        <p class="muted small">집을 저장할 때 한 번만 OpenStreetMap 도보 길찾기(OSRM)에 집·시작점 좌표를 보내 골목길 모양을 받아요.
-          못 받으면 직선 점선으로 보여요. 거리 계산은 그대로예요.</p>
-        <button id="btn-legs-refetch" class="btn secondary">골목길 다시 받기</button>
-        <button id="btn-home-clear" class="btn danger">집 위치 지우기</button>
+        <button id="btn-home-here" class="btn primary">여기로 저장</button>
       </div>
 
-      <!-- 걸은 길 기록 (휴대폰에만) -->
-      <div class="card">
-        <h2>걸은 길 기록</h2>
-        <label class="switch-row"><input id="rec-on" type="checkbox" /> <span>걸은 길 기록하기</span></label>
-        <p class="muted small">켜 두면 5초마다 GPS 위치(정확도 30m 이내)를 이 휴대폰에만 저장해, 집 → 강서로 길을 지도에 그려요.</p>
-        <div class="usage-row">기록: <b id="rec-count">0개 지점</b></div>
-        <button id="btn-rec-clear" class="btn danger">기록 지우기</button>
-      </div>
-
-      <!-- 속도 2개 -->
-      <div class="card">
-        <h2>걷는 속도</h2>
-        <div class="speed-row">
-          <div>
-            <div class="label">평소 속도</div>
-            <div id="sp-normal" class="speed-big">미설정</div>
-            <div id="sp-normal-src" class="muted small"></div>
-          </div>
-          <div class="speed-btns">
-            <button class="btn small-btn" data-measure="normal" data-mode="gps">GPS 측정</button>
-            <button class="btn small-btn secondary" data-measure="normal" data-mode="manual">직접 입력</button>
-          </div>
-        </div>
-        <div class="speed-row">
-          <div>
-            <div class="label">빠른 걸음 속도 <span class="muted small">(뛰지 않고 빠르게)</span></div>
-            <div id="sp-fast" class="speed-big">미설정</div>
-            <div id="sp-fast-src" class="muted small"></div>
-          </div>
-          <div class="speed-btns">
-            <button class="btn small-btn" data-measure="fast" data-mode="gps">GPS 측정</button>
-            <button class="btn small-btn secondary" data-measure="fast" data-mode="manual">직접 입력</button>
-          </div>
-        </div>
-      </div>
-
-      <!-- 측정 / 입력 패널 -->
-      <div id="measure-panel" class="card measure" hidden>
-        <h2 id="mp-title">평소 속도</h2>
-        <div id="mp-fast-note" class="notice warn big-note" hidden>뛰지 말고 빠르게 걸어 주세요.</div>
-
-        <div id="mp-gps">
-          <p>“측정 시작”을 누르고 <b>약 1분</b> 걸은 뒤 “끝”을 누르세요. 2~3번 측정하면 평균을 저장해요.</p>
+      <div class="ss-body" data-sheet="speed">
+        <p id="sp-note" class="ss-note">보통 걸음은 약 4~5 km/h</p>
+        <input id="manual-kmh" type="number" inputmode="decimal" min="2" max="8" step="0.1" placeholder="km/h" />
+        <p id="sp-src" class="ss-note"></p>
+        <button id="btn-gps-toggle" class="btn secondary">GPS로 재기</button>
+        <div id="mp-gps" hidden>
+          <p class="ss-note">약 1분 걷고 끝 · 2~3번 재면 평균</p>
           <div id="gps-live" class="gps-live" hidden>
             <div><span class="label">경과</span> <b id="gps-time">0초</b></div>
             <div><span class="label">거리</span> <b id="gps-dist">0 m</b></div>
             <div><span class="label">정확도</span> <b id="gps-acc">-</b></div>
           </div>
-          <button id="btn-gps-start" class="btn primary">측정 시작</button>
-          <button id="btn-gps-stop" class="btn danger" hidden>끝</button>
+          <div class="ss-btns">
+            <button id="btn-gps-start" class="btn secondary">측정 시작</button>
+            <button id="btn-gps-stop" class="btn danger" hidden>끝</button>
+            <button id="btn-gps-reset" class="btn secondary" hidden>다시</button>
+          </div>
           <ol id="gps-list" class="gps-list"></ol>
-          <button id="btn-gps-save" class="btn primary" disabled>평균 저장</button>
-          <button id="btn-gps-reset" class="btn secondary" hidden>측정 기록 지우기</button>
         </div>
-
-        <div id="mp-manual" hidden>
-          <label for="manual-kmh" class="label">속도 (km/h, 2~8)</label>
-          <input id="manual-kmh" type="number" inputmode="decimal" min="2" max="8" step="0.1" placeholder="예: 4.5" />
-          <p id="manual-hint" class="muted">보통 걸음은 약 4~5km/h</p>
-          <button id="btn-manual-save" class="btn primary">저장</button>
-        </div>
-
         <div id="mp-msg" class="notice" hidden></div>
-        <button id="btn-mp-close" class="btn secondary">닫기</button>
+        <button id="btn-speed-save" class="btn primary">저장</button>
       </div>
 
-      <!-- 안내 시작 거리 -->
-      <div class="card">
-        <h2>안내 시작 거리</h2>
-        <p class="muted">다음 횡단보도까지 이 거리 안에 들어오면 “빨리 / 천천히” 안내를 시작해요.</p>
+      <div class="ss-body" data-sheet="guidem">
+        <p class="ss-note">다음 횡단보도까지 이 거리 안에서 빨리 / 천천히 안내 (30~300 m)</p>
         <input id="guide-m" type="number" inputmode="numeric" min="30" max="300" step="10" />
-        <button id="btn-guide-save" class="btn primary">저장</button>
         <div id="guide-msg" class="notice" hidden></div>
+        <button id="btn-guide-save" class="btn primary">저장</button>
       </div>
 
-      <!-- 건넌 횡단보도 -->
-      <div class="card">
-        <h2>건넌 횡단보도</h2>
-        <p class="muted">GPS 로 건넌 횡단보도를 기억해 남은 경로만 계산해요. 잘못 기억했으면 지우세요.</p>
-        <div class="usage-row">건넌 횡단보도: <b id="passed-list">없음</b></div>
-        <button id="btn-reset-progress" class="btn secondary">건넌 횡단보도 기록 지우기 (처음부터)</button>
+      <div class="ss-body" data-sheet="code">
+        <p class="ss-note">실시간 신호용 · 이 휴대폰에만 저장</p>
+        <input id="code-input" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="비밀 코드" />
+        <div id="code-msg" class="notice" hidden></div>
+        <button id="btn-code-save" class="btn primary">저장</button>
       </div>
 
-      <!-- 화면 보는 법 (메인 화면에서 뺀 설명) -->
-      <div class="card">
-        <h2>화면 보는 법</h2>
-        <ul class="help">
-          <li>파란 선이 고른 경로, 회색 선은 다른 경로예요. 선·말풍선·카드를 누르면 그 경로를 골라요.</li>
-          <li>횡단보도 표시: 초록 동그라미 = 초록불 남은 초, 빨강 = 초록불까지 남은 초, 회색 “–” = 신호 정보 없음(신호 보고 건너세요).</li>
-          <li>왼쪽 위 표시: 실시간 = 20초 안에 받은 신호, 이어서 = 마지막 실시간 값으로 계산, 예상 = 신호표.</li>
-          <li>“집 출발 기준”: GPS 가 없거나 경로에서 1.5km 넘게 떨어져 있어 설정한 거리로 계산했어요.</li>
-          <li>“정보 없음 포함”: 신호 정보가 없는 횡단보도가 있어 도착 시각은 평균 대기로 어림(약)했고, 비교는 최악 대기로 했어요.</li>
-          <li>첫 화면에서 출발하기를 누를 때 한 번만 실시간 신호를 받아 계산해요. 다시 계산을 누르면 한 번 더 받아요.</li>
-          <li>안내시작을 누르면 다음 횡단보도에 맞춰 빨리 / 천천히 / 그대로를 알려 드려요. 뛰라는 안내는 하지 않아요.</li>
+      <div class="ss-body" data-sheet="data">
+        <p id="data-info" class="ss-text"></p>
+        <ul class="ss-list">
+          <li>실시간: 서울시 T-Data 보행 신호 (20초 안의 값)</li>
+          <li>예상: 실시간 관측으로 만든 신호표 (요일 종류·시간대별 주기)</li>
+          <li>공휴일은 따로 구분하지 않아요</li>
+          <li>좌표·방향 일부는 추정이라 현장 확인이 필요해요</li>
+          <li>감응식 신호는 실시간이 없으면 정보 없음(–)</li>
+          <li>지도 OpenStreetMap · 골목길 OSRM / FOSSGIS · 주소 검색 Nominatim</li>
         </ul>
       </div>
 
-      <button id="btn-settings-done" class="btn primary">완료</button>
-      <p id="data-info" class="muted small"></p>
-    </main>
+      <div class="ss-body" data-sheet="passed">
+        <p class="ss-note">GPS 로 건넌 횡단보도 · 남은 경로만 계산</p>
+        <p id="passed-detail" class="ss-text">없음</p>
+        <button id="btn-reset-progress" class="btn secondary">기록 지우기 (처음부터)</button>
+      </div>
+
+      <div class="ss-body" data-sheet="record">
+        <p class="ss-note">이 휴대폰에만 저장 · 집 → 강서로 길을 지도에 그림</p>
+        <p id="rec-detail" class="ss-text">0개 지점</p>
+        <button id="btn-rec-clear" class="btn danger">기록 지우기</button>
+      </div>
+
+      <div class="ss-body" data-sheet="help">
+        <ul class="ss-list">
+          <li>파란 선 = 고른 경로, 회색 선 = 다른 경로. 선·말풍선·카드를 누르면 골라요.</li>
+          <li>초록 = 초록불 남은 초, 빨강 = 초록불까지 남은 초, “–” = 정보 없음, “?” = 시간 모름.</li>
+          <li>왼쪽 위: 실시간 / 이어서(마지막 실시간으로 계산) / 예상(신호표).</li>
+          <li>“정보 없음 포함”·“신호 시간 모름”: 비교는 최악 대기로 했어요.</li>
+          <li>출발하기 때 한 번만 실시간을 받아요. 다시 계산을 누르면 한 번 더.</li>
+          <li>뛰라는 안내는 하지 않아요.</li>
+        </ul>
+      </div>
+    </div>
   </section>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"

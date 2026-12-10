@@ -22,8 +22,10 @@
     recordOn: "greenwalk.recordOn",   // "1" = 기록 켬
     voice: "greenwalk.voice",         // "0" = 음성 끔 (기본 켬)
     legs: "greenwalk.homeLegs",       // { home, legs: { "lat,lon": [[lat, lon]...] | null } } 집 → 시작점 골목길
+    legsRetry: "greenwalk.legsRetry", // { date, count } 앱을 열 때 골목길 자동 다시 받기 (하루 3번까지)
   };
   const LEG_TIMEOUT_MS = 5000;
+  const LEG_RETRY_PER_DAY = 3;
   const NOMINATIM_URL = "https://nominatim.openstreetmap.org/search?format=json&countrycodes=kr&limit=1&q=";
   const GPS_MAX_ACCURACY_M = 30;   // 측정·건넘 판단에 쓰는 최소 정확도
   const GPS_USE_ACCURACY_M = 60;   // 남은 거리 계산에 쓰는 최소 정확도
@@ -154,8 +156,8 @@
 
   /**
    * 집 → 각 경로 시작점 골목길을 OSRM 도보 길찾기로 받음 (시작점마다 1번, 5초 넘으면 포기 → 직선 점선)
-   *  force: 집을 새로 저장했거나 "골목길 다시 받기" → 전부 다시. 아니면 아직 없는 시작점만 (시작점이 바뀐 경우)
-   *  보내는 것은 집·시작점 좌표뿐, 받은 선은 localStorage 에만. 출발하기·안내 때는 부르지 않음
+   *  force: 집을 새로 저장함 → 전부 다시. 아니면 아직 없거나 실패한(직선 점선) 시작점만 (앱을 열 때, 하루 3번까지)
+   *  보내는 것은 집·시작점 좌표뿐, 받은 선은 localStorage 에만. 출발하기·안내 때는 부르지 않음. 사용자 안내 없이 조용히
    * @returns {Promise<{got, total}|null>}
    */
   let legsBusy = false;
@@ -164,7 +166,7 @@
     if (!home || legsBusy) return null;
     let store = loadLegs();
     if (force || !store || !C.sameHome(store.home, home)) store = { home, legs: {} };
-    const todo = C.legsToFetch(store, home, routeStarts());
+    const todo = C.legsToFetch(store, home, routeStarts(), { includeFailed: true });
     if (!todo.length) return null;
     legsBusy = true;
     try {
@@ -191,15 +193,23 @@
     const vals = Object.values(store.legs);
     return { got: vals.filter(Boolean).length, total: vals.length };
   }
-  /** 지도용: 이 시작점까지 저장된 골목길 (없거나 실패면 null → 직선 점선) */
+  /** 앱을 열 때: 골목길이 없거나 실패(직선 점선)한 시작점이 있으면 조용히 한 번 다시 받기 (하루 3번까지) */
+  function retryHomeLegsOnOpen() {
+    const home = loadHome();
+    if (!home || !C.legsToFetch(loadLegs(), home, routeStarts(), { includeFailed: true }).length) return;
+    let rec = null;
+    try { rec = JSON.parse(localStorage.getItem(KEYS.legsRetry)); } catch { rec = null; }
+    const today = C.kstDateString(Date.now());
+    if (!C.legsRetryAllowed(rec, today, LEG_RETRY_PER_DAY)) return;
+    localStorage.setItem(KEYS.legsRetry, JSON.stringify(C.addCallCount(rec, today, 1)));
+    fetchHomeLegs(false);
+  }
+  /** 지도용: 이 시작점까지 저장된 골목길, 강서로 차도 안으로 들어간 부분을 정리해서 (없거나 실패면 null → 직선 점선) */
   function homeLeg(start) {
     const st = S.legs;
     if (!st || !C.sameHome(st.home, loadHome())) return null;
-    return st.legs[C.legKey(start)] || null;
-  }
-  function legsText() {
-    const st = S.legs && C.sameHome(S.legs.home, loadHome()) ? Object.values(S.legs.legs) : [];
-    return st.length ? `${st.filter(Boolean).length}/${st.length} 받음` : "없음";
+    const line = st.legs[C.legKey(start)];
+    return line ? C.cleanLeg(line, start, CFG.GANGSEO_LON_W) : null;
   }
   const recordOn = () => localStorage.getItem(KEYS.recordOn) === "1";
   const voiceOn = () => localStorage.getItem(KEYS.voice) !== "0";
@@ -215,9 +225,8 @@
     for (const n of ["cover", "loading", "main", "settings"]) $("screen-" + n).hidden = screen !== n;
     if (screen === "settings") renderSettings();
     if (screen === "cover") renderCover();
-    if (screen !== "settings") closeHomePick();
+    if (screen !== "settings") closeSheet();
     if (screen === "main") {
-      closePanel();
       setTimeout(() => {
         if (!S.map) return;
         S.map.invalidateSize();
@@ -233,7 +242,6 @@
   $("btn-cover-settings").addEventListener("click", () => show("settings"));
   $("btn-cover-goto").addEventListener("click", () => show("settings"));
   $("btn-back").addEventListener("click", () => show(backScreen()));
-  $("btn-settings-done").addEventListener("click", () => show(backScreen()));
 
   // ───────────────────────── 첫 화면 ─────────────────────────
   /** 출발: 집 (저장됨) / 도착: 강서성결교회. 집 위치·평소 속도가 없으면 출발하기를 막고 설정으로 안내 */
@@ -274,26 +282,74 @@
   $("btn-depart").addEventListener("click", depart);
 
   // ───────────────────────── 설정 화면 ─────────────────────────
+  /** 설정 목록의 오른쪽 현재 값 */
   function renderSettings() {
     const sp = loadSpeeds();
-    $("settings-welcome").hidden = !!(loadCode() && sp.normal && loadHome());
-    $("home-status").textContent = loadHome() ? "저장됨" : "저장 안 됨";
+    $("v-home").textContent = loadHome() ? "저장됨" : "없음";
     $("btn-home-clear").disabled = !loadHome();
-    $("btn-legs-refetch").disabled = !loadHome() || legsBusy;
-    $("legs-status").textContent = legsText();
+    $("v-normal").textContent = kmhText(sp.normal);
+    $("v-fast").textContent = kmhText(sp.fast);
+    $("set-voice").checked = voiceOn();
+    $("v-guidem").textContent = `${loadGuideM()} m`;
     $("rec-on").checked = recordOn();
-    $("rec-count").textContent = `${loadRecord().length}개 지점`;
-    $("sp-normal").textContent = kmhText(sp.normal);
-    $("sp-normal-src").textContent = sourceText(sp.normal);
-    $("sp-fast").textContent = kmhText(sp.fast);
-    $("sp-fast-src").textContent = sp.fast ? sourceText(sp.fast) : "설정하면 ‘조금 빨리’ 안내를 해요";
-    $("code-input").value = "";
-    $("code-input").placeholder = loadCode() ? "저장됨 · 바꾸려면 새로 입력" : "비밀 코드";
-    $("guide-m").value = loadGuideM();
-    $("passed-list").textContent = S.passed.length
-      ? S.passed.map((k) => CFG.crosswalks[k].short).join(", ") : "없음";
+    $("v-code").textContent = loadCode() ? "저장됨" : "없음";
+    const recN = `${loadRecord().length}개 지점`;
+    $("rec-count").textContent = recN;
+    $("rec-detail").textContent = recN;
+    const passed = S.passed.length ? S.passed.map((k) => CFG.crosswalks[k].short).join(", ") : "없음";
+    $("passed-list").textContent = S.passed.length ? `${S.passed.length}곳` : "없음";
+    $("passed-detail").textContent = passed;
+    $("v-data").textContent = dataSummary();
     updateQuotaUi();
   }
+  /** "v3 · 13일" (신호표 버전 · 관측한 날 수) */
+  function dataSummary() {
+    const t = S.table;
+    if (!t) return "-";
+    const du = t.days_used || {};
+    const days = ["weekday", "saturday", "sunday"].reduce((n, k) => n + (du[k] || []).length, 0);
+    return `v${t.version || "?"}` + (days ? ` · ${days}일` : "");
+  }
+
+  // ── 아래에서 올라오는 시트 (줄을 누르면 그 줄 내용만) ──
+  const SHEET_TITLES = { home: "집 위치", guidem: "안내 시작 거리", code: "비밀 코드",
+    data: "신호 데이터", passed: "건넌 횡단보도", record: "걸은 길 저장값", help: "화면 보는 법" };
+  let sheetKind = "", sheetSeq = 0;
+  function openSheet(kind, opts) {
+    sheetKind = kind;
+    sheetSeq++;
+    document.querySelectorAll("#set-sheet [data-sheet]").forEach((el) => { el.hidden = el.dataset.sheet !== kind; });
+    $("ss-title").textContent = kind === "speed" ? targetName(opts && opts.target) : SHEET_TITLES[kind] || "";
+    for (const id of ["home-msg", "mp-msg", "guide-msg", "code-msg"]) showMsg($(id), "", "");
+    $("set-backdrop").hidden = false;
+    $("set-sheet").hidden = false;
+    if (kind === "home") openHomePick(null, null);
+    if (kind === "speed") openSpeed(opts && opts.target);
+    if (kind === "code") { $("code-input").value = ""; $("code-input").placeholder = loadCode() ? "저장됨 · 바꾸려면 새로 입력" : "비밀 코드"; }
+    if (kind === "guidem") $("guide-m").value = loadGuideM();
+  }
+  function closeSheet() {
+    if (gps.watchId !== null) stopGpsWatch();
+    closeHomePick();
+    sheetKind = "";
+    $("set-backdrop").hidden = true;
+    $("set-sheet").hidden = true;
+  }
+  /** 저장한 뒤 잠깐 결과를 보여 주고 시트 닫기 */
+  function closeSheetSoon() {
+    const seq = sheetSeq;
+    renderSettings();
+    setTimeout(() => { if (sheetSeq === seq && sheetKind) closeSheet(); }, 800);
+  }
+  document.querySelectorAll("[data-open]").forEach((b) => {
+    b.addEventListener("click", () => openSheet(b.dataset.open, { target: b.dataset.target }));
+  });
+  $("btn-ss-close").addEventListener("click", closeSheet);
+  $("set-backdrop").addEventListener("click", closeSheet);
+  $("set-voice").addEventListener("change", () => {
+    localStorage.setItem(KEYS.voice, $("set-voice").checked ? "1" : "0");
+    renderVoiceBtn();
+  });
 
   /** 설정의 "오늘 호출 수: N / 1000" 과 화면 위 한도 표시 */
   function updateQuotaUi() {
@@ -319,7 +375,7 @@
       updateQuotaUi();
       if (S.poll.quotaBlocked) showMsg($("code-msg"), "저장했어요. 오늘 실시간 한도를 거의 다 써서 확인은 내일 돼요.", "warn");
       else if (S.api.status === "unauthorized") showMsg($("code-msg"), "비밀 코드가 맞지 않아요. 다시 확인해 주세요.", "error");
-      else if (S.api.status === "ok") showMsg($("code-msg"), "확인했어요. 실시간 신호를 받고 있어요.", "ok");
+      else if (S.api.status === "ok") { showMsg($("code-msg"), "확인했어요. 실시간 신호를 받고 있어요.", "ok"); closeSheetSoon(); }
       else showMsg($("code-msg"), "저장했어요. (지금은 실시간 서버에 연결되지 않아 예상값을 써요)", "warn");
     });
   });
@@ -327,25 +383,12 @@
   // ── 집 위치: 지도에서 고르기 / 현재 위치로 저장 / 주소로 찾기 (좌표만 저장) ──
   const hp = { map: null, pin: null };
   function homeSaved(how) {
-    showMsg($("home-msg"), `집 위치를 저장했어요 (${how}). 이 휴대폰에만 있어요. 골목길을 받는 중…`, "ok");
-    closeHomePick();
-    renderSettings();
-    refetchLegs(how);
+    showMsg($("home-msg"), `저장했어요 (${how})`, "ok");
+    fetchHomeLegs(true); // 골목길: 바로 조용히 받기 (실패하면 직선 점선)
+    closeSheetSoon();
   }
-  /** 골목길 받기 (집 저장 직후, "골목길 다시 받기") */
-  async function refetchLegs(how) {
-    $("btn-legs-refetch").disabled = true;
-    const r = await fetchHomeLegs(true);
-    renderSettings();
-    if (!r) return;
-    const head = how ? `집 위치를 저장했어요 (${how}). ` : "";
-    if (r.got === r.total) showMsg($("home-msg"), `${head}골목길 ${r.got}개를 받았어요.`, "ok");
-    else showMsg($("home-msg"), `${head}골목길 ${r.got}/${r.total}개만 받았어요. 못 받은 곳은 직선 점선으로 보여요.`, "warn");
-  }
-  $("btn-legs-refetch").addEventListener("click", () => refetchLegs(""));
   function openHomePick(center, question) {
-    $("home-pick").hidden = false;
-    $("home-pick-q").textContent = question || "지도를 길게 누르거나, 가운데 십자에 맞추고 저장하세요";
+    $("home-pick-q").textContent = question || "길게 누르거나 십자에 맞추세요 · 좌표만 이 휴대폰에 저장";
     $("btn-home-here").textContent = question ? "네, 여기로 저장" : "여기로 저장";
     if (typeof L === "undefined") return;
     const h = loadHome();
@@ -362,15 +405,11 @@
       hp.pin = L.marker([center.lat, center.lon], { keyboard: false, interactive: false,
         icon: L.divIcon({ className: "home-icon", html: A.ICON_HOME, iconSize: [34, 34], iconAnchor: [17, 17] }) }).addTo(hp.map);
     }
-    setTimeout(() => { hp.map.invalidateSize(); hp.map.setView([c.lat, c.lon], center ? 17 : 15); }, 30);
-    $("home-pick").scrollIntoView({ behavior: "smooth", block: "start" });
+    setTimeout(() => { hp.map.invalidateSize(); hp.map.setView([c.lat, c.lon], center || h ? 17 : 15); }, 30);
   }
   function closeHomePick() {
-    $("home-pick").hidden = true;
     if (hp.pin) { hp.pin.remove(); hp.pin = null; }
   }
-  $("btn-home-map").addEventListener("click", () => { showMsg($("home-msg"), "", ""); openHomePick(null, null); });
-  $("btn-home-cancel").addEventListener("click", closeHomePick);
   $("btn-home-here").addEventListener("click", () => {
     if (!hp.map) return;
     const c = hp.map.getCenter();
@@ -408,7 +447,7 @@
       }
       $("home-addr").value = ""; // 주소 글자는 남기지 않음
       showMsg($("home-msg"), "", "");
-      openHomePick(hit, "이 위치가 맞나요? 십자를 집에 맞추고 저장하세요");
+      openHomePick(hit, "이 위치가 맞나요? 십자를 집에 맞추고 저장");
     } catch {
       showMsg($("home-msg"), "주소 검색에 연결하지 못했어요. 지도에서 고르기로 직접 골라 주세요.", "warn");
     } finally {
@@ -420,8 +459,8 @@
     localStorage.removeItem(KEYS.legs);
     S.legs = null;
     S.homeKey = "";
-    showMsg($("home-msg"), "집 위치를 지웠어요.", "ok");
-    renderSettings();
+    showMsg($("home-msg"), "지웠어요", "ok");
+    closeSheetSoon();
   });
 
   // ── 걸은 길 기록 (휴대폰에만) ──
@@ -444,57 +483,46 @@
     }
     localStorage.setItem(KEYS.guideM, String(v));
     showMsg($("guide-msg"), `저장했어요: ${v} m`, "ok");
+    closeSheetSoon();
   });
 
-  // ── 속도 측정 / 입력 패널 ──
-  const mp = { target: "normal", mode: "gps" };
+  // ── 속도 시트: 숫자 입력 + GPS로 재기 → "저장" 하나 ──
+  const mp = { target: "normal" };
   const targetName = (t) => (t === "fast" ? "빠른 걸음 속도" : "평소 속도");
 
-  document.querySelectorAll("[data-measure]").forEach((b) => {
-    b.addEventListener("click", () => openPanel(b.dataset.measure, b.dataset.mode));
+  function openSpeed(target) {
+    if (gps.watchId !== null) stopGpsWatch();
+    mp.target = target === "fast" ? "fast" : "normal";
+    gps.runs = [];
+    const cur = loadSpeeds()[mp.target];
+    $("manual-kmh").value = cur ? kmh1(cur.mps) : "";
+    $("sp-note").textContent = mp.target === "fast" ? "뛰지 않고 빠르게 걷는 속도 · 평소보다 커야 해요" : "보통 걸음은 약 4~5 km/h";
+    $("sp-src").textContent = sourceText(cur);
+    $("mp-gps").hidden = true;
+    $("gps-live").hidden = true;
+    renderGpsList();
+  }
+  $("btn-gps-toggle").addEventListener("click", () => {
+    $("mp-gps").hidden = !$("mp-gps").hidden;
+    if ($("mp-gps").hidden && gps.watchId !== null) stopGpsWatch();
   });
 
-  function openPanel(target, mode) {
-    if (gps.watchId !== null) stopGpsWatch();
-    mp.target = target;
-    mp.mode = mode;
-    gps.runs = [];
-    $("measure-panel").hidden = false;
-    $("mp-title").textContent = `${targetName(target)} · ${mode === "gps" ? "GPS로 측정" : "직접 입력"}`;
-    $("mp-fast-note").hidden = target !== "fast";
-    $("mp-gps").hidden = mode !== "gps";
-    $("mp-manual").hidden = mode !== "manual";
-    $("gps-live").hidden = true;
-    $("manual-kmh").value = "";
-    $("manual-hint").textContent = target === "fast"
-      ? "뛰지 않고 빠르게 걷는 속도예요. 평소 속도보다 커야 해요."
-      : "보통 걸음은 약 4~5km/h";
-    showMsg($("mp-msg"), "", "");
-    renderGpsList();
-    $("measure-panel").scrollIntoView({ behavior: "smooth", block: "start" });
-  }
-  function closePanel() {
-    if (gps.watchId !== null) stopGpsWatch();
-    $("measure-panel").hidden = true;
-  }
-  $("btn-mp-close").addEventListener("click", closePanel);
-
-  function afterSaved(text) {
-    showMsg($("mp-msg"), text, "ok");
-    renderSettings();
-    setTimeout(closePanel, 900);
-  }
-
-  $("btn-manual-save").addEventListener("click", () => {
+  /** 저장: 입력칸 값. GPS 로 2번 이상 잰 평균과 같으면 "GPS 측정값"으로 저장 */
+  $("btn-speed-save").addEventListener("click", () => {
     const kmh = parseFloat($("manual-kmh").value);
     const lim = CFG.speedLimitsKmh;
     if (!isFinite(kmh) || kmh < lim.min || kmh > lim.max) {
       showMsg($("mp-msg"), `${lim.min}~${lim.max} km/h 사이로 입력해 주세요.`, "error");
       return;
     }
-    const err = saveSpeed(mp.target, { mps: C.kmhToMps(kmh), source: "manual" });
+    const avg = gps.runs.length >= 2 ? C.averageSpeed(gps.runs) : null;
+    const byGps = avg !== null && Math.abs(C.mpsToKmh(avg) - kmh) < 0.05;
+    const err = saveSpeed(mp.target, byGps ? { mps: avg, source: "gps", runs: gps.runs.slice() }
+      : { mps: C.kmhToMps(kmh), source: "manual" });
     if (err) { showMsg($("mp-msg"), err, "error"); return; }
-    afterSaved(`저장했어요: ${targetName(mp.target)} ${kmh.toFixed(1)} km/h (직접 입력값)`);
+    if (gps.watchId !== null) stopGpsWatch();
+    showMsg($("mp-msg"), `저장했어요: ${kmh.toFixed(1)} km/h`, "ok");
+    closeSheetSoon();
   });
 
   /** GPS 를 쓸 수 없는 이유 (쓸 수 있으면 "") */
@@ -511,10 +539,7 @@
     $("gps-list").innerHTML = gps.runs
       .map((mps, i) => `<li>${i + 1}회차: <b>${kmh1(mps)} km/h</b></li>`).join("");
     const n = gps.runs.length;
-    $("btn-gps-save").disabled = n < 2;
-    $("btn-gps-save").textContent = n >= 2
-      ? `평균 저장 (${kmh1(C.averageSpeed(gps.runs))} km/h)`
-      : "평균 저장 (2회 이상 측정 필요)";
+    // 2번 이상 재면 평균을 입력칸에 넣음 → "저장"
     $("btn-gps-reset").hidden = n === 0;
     $("btn-gps-start").disabled = n >= GPS_MAX_RUNS;
     $("btn-gps-start").textContent = n >= GPS_MAX_RUNS ? "3회 측정 완료"
@@ -539,7 +564,7 @@
   $("btn-gps-start").addEventListener("click", () => {
     const why = gpsUnavailable();
     if (why) {
-      showMsg($("mp-msg"), "geolocation" in navigator ? why : `${why} 직접 입력을 이용해 주세요.`, "error");
+      showMsg($("mp-msg"), "geolocation" in navigator ? why : `${why} 숫자로 입력해 주세요.`, "error");
       return;
     }
     Object.assign(gps, { startTime: null, lastPoint: null, distance: 0 });
@@ -551,7 +576,7 @@
     gps.watchId = navigator.geolocation.watchPosition(onMeasurePosition, (err) => {
       stopGpsWatch();
       const why = err.code === 1 ? "위치 권한이 거부되었어요." : "위치를 가져오지 못했어요.";
-      showMsg($("mp-msg"), `${why} 직접 입력을 이용하거나 다시 시도해 주세요.`, "error");
+      showMsg($("mp-msg"), `${why} 숫자로 입력하거나 다시 시도해 주세요.`, "error");
     }, { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
     gps.timerId = setInterval(tickMeasure, 1000);
   });
@@ -583,18 +608,10 @@
     }
     gps.runs.push(mps);
     showMsg($("mp-msg"), `${gps.runs.length}회차: ${Math.round(gps.distance)} m / ${C.formatDuration(sec)} = ${kmh.toFixed(1)} km/h`, "ok");
+    if (gps.runs.length >= 2) $("manual-kmh").value = kmh1(C.averageSpeed(gps.runs));
     renderGpsList();
   });
 
-  $("btn-gps-save").addEventListener("click", () => {
-    if (gps.runs.length < 2) return;
-    const avg = C.averageSpeed(gps.runs);
-    const err = saveSpeed(mp.target, { mps: avg, source: "gps", runs: gps.runs.slice() });
-    if (err) { showMsg($("mp-msg"), err, "error"); return; }
-    gps.runs = [];
-    renderGpsList();
-    afterSaved(`저장했어요: ${targetName(mp.target)} ${kmh1(avg)} km/h (GPS 측정값)`);
-  });
   $("btn-gps-reset").addEventListener("click", () => {
     gps.runs = [];
     showMsg($("mp-msg"), "", "");
@@ -984,9 +1001,9 @@
     A.initMap();
     startPositionWatch();
     renderVoiceBtn();
-    // 골목길: 저장된 것을 읽고, 집은 있는데 아직 없는 시작점(예전 버전·시작점 바뀜)만 한 번 받음
+    // 골목길: 저장된 것을 읽고, 없거나 실패한 시작점이 있으면 조용히 다시 받기 (하루 3번까지)
     S.legs = loadLegs();
-    if (loadHome()) fetchHomeLegs(false);
+    retryHomeLegsOnOpen();
     // 앱을 열면 첫 화면 (실시간 호출 0회). 신호표만 미리 읽어 둠
     A.tableReady = A.loadSignalTable();
     show("cover");
