@@ -1,7 +1,7 @@
 /*
  * 이 파일이 하는 일: 지도 (Leaflet + CARTO Voyager 타일, 키가 없으면 OpenStreetMap 타일)
  *  - 경로 선(선택한 경로 = 파랑 + 흰 테두리 + 화살표, 나머지 = 회청색), 말풍선, 횡단보도 신호 알약, 도착 핀, 현재 위치
- *  - 집 아이콘 + 집(또는 1.5km 안의 GPS) → 각 경로 첫 지점 파란 점선, 걸은 길 기록(집 → 강서로) 실선
+ *  - 집 아이콘 + 집 → 각 경로 첫 지점: 걸은 길 기록 > 저장된 골목길(OSRM) 실선 > 직선 점선 (안내 모드에서는 안 그림)
  *    (집 위치·기록은 localStorage 에서 읽어 지도에 그리기만 함, 어디로도 보내지 않음)
  *  - 지도 맞추기. 아이콘은 모두 인라인 SVG (이모티콘 쓰지 않음). ui.js 가 만든 window.GreenWalkApp 을 씀
  */
@@ -13,9 +13,9 @@
 
   const BLUE = "#1E6FFF";
   const ICON_WALKER = `<svg class="walker" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="${BLUE}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="13" cy="4" r="2" fill="${BLUE}" stroke="none"/><path d="M12.5 8l-2 6 3 2.5 1 5M10.5 14l-1.5 3.5-2.5 3M12.5 8l2.5 3h3M12.5 8L9 10l-1.5 3"/></svg>`;
-  const ICON_PIN = `<svg viewBox="0 0 46 56" width="46" height="56" aria-hidden="true"><path d="M23 2C11.4 2 2 11.2 2 22.6 2 37 23 54 23 54S44 37 44 22.6C44 11.2 34.6 2 23 2z" fill="#F04452" stroke="#fff" stroke-width="2"/><text x="23" y="27" text-anchor="middle" font-size="12" font-weight="700" fill="#fff" font-family="Pretendard, sans-serif">도착</text></svg>`;
+  const ICON_PIN = `<svg viewBox="0 0 46 56" width="38" height="46" aria-hidden="true"><path d="M23 2C11.4 2 2 11.2 2 22.6 2 37 23 54 23 54S44 37 44 22.6C44 11.2 34.6 2 23 2z" fill="#F04452" stroke="#fff" stroke-width="2"/><text x="23" y="27" text-anchor="middle" font-size="12" font-weight="700" fill="#fff" font-family="Pretendard, sans-serif">도착</text></svg>`;
   const ICON_HOME = `<svg viewBox="0 0 34 34" width="34" height="34" aria-hidden="true"><circle cx="17" cy="17" r="15" fill="#fff" stroke="#4E5968" stroke-width="2"/><path d="M9.5 16.5L17 10l7.5 6.5M12 14.5V24h10v-9.5M15 24v-5h4v5" fill="none" stroke="#4E5968" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
-  const PIN_SIZE = [46, 56], PIN_ANCHOR = [23, 54];
+  const PIN_SIZE = [38, 46], PIN_ANCHOR = [19, 45]; // 도착 핀 (신호 알약을 덜 가리게 작게)
   const arrowSvg = (deg) => `<svg viewBox="0 0 12 12" width="12" height="12" style="transform:rotate(${deg}deg)" aria-hidden="true"><path d="M3.5 2.5L8 6l-4.5 3.5" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
   function initMap() {
@@ -39,6 +39,8 @@
         attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
       });
     tiles.addTo(map);
+    // 집 → 시작점 골목길 선 출처
+    map.attributionControl.addAttribution('경로: <a href="https://routing.openstreetmap.de/">OSRM / FOSSGIS</a>');
     S.map = map;
     map.createPane("routesDim").style.zIndex = 410;   // 선택 안 된 경로
     map.createPane("routesSel").style.zIndex = 420;   // 선택한 경로 (맨 위)
@@ -56,9 +58,11 @@
       const main = line("routesSel", BLUE, 8);
       // 집(또는 1.5km 안의 GPS) → 첫 지점: 파란 동그란 점선 (모든 경로)
       const dash = line("routesSel", BLUE, 6, { dashArray: "0.1 11" });
+      // 집 → 첫 지점 골목길 (집 저장 때 받아 둔 OSRM 도보 경로) 실선
+      const leg = line("routesDim", "#A8B5C8", 4);
       hit.on("click", pick);
       const bubble = L.marker(r.bubble ? r.bubble.at : [c0.lat, c0.lon], { keyboard: false, zIndexOffset: 500 }).on("click", pick);
-      S.lines[r.id] = { hit, dim, outline, main, dash, bubble, key: "", sel: false, shown: false };
+      S.lines[r.id] = { hit, dim, outline, main, dash, leg, bubble, key: "", sel: false, shown: false };
     }
     S.arrows = L.layerGroup().addTo(map);
     // 횡단보도: 양 끝을 잇는 짧은 줄무늬 + 신호 알약
@@ -213,6 +217,24 @@
   /** 신호 알약 (색 점 + 남은 초) — 지도 위 작은 것, 안내 카드의 큰 것 같이 씀 */
   const pillHtml = (s, cls, tag) => `<${tag} class="${cls}"><i class="dot ${s.tone}"></i>${pillText(s)}</${tag}>`;
 
+  /** 도착 핀이 화면에서 차지하는 네모 */
+  function pinRect() {
+    const p = S.map.latLngToContainerPoint([CFG.church.lat, CFG.church.lon]);
+    return { left: p.x - PIN_ANCHOR[0], top: p.y - PIN_ANCHOR[1], w: PIN_SIZE[0], h: PIN_SIZE[1] };
+  }
+  /** 신호 알약을 붙일 쪽: config 의 labelSide 부터, 도착 핀과 겹치면 다른 쪽 (다 겹치면 labelSide) */
+  function pillSide(cw, w, h) {
+    if (!S.map) return cw.labelSide;
+    const pin = pinRect();
+    const p = S.map.latLngToContainerPoint([cw.lat, cw.lon]);
+    const sides = [cw.labelSide || "e"].concat(["n", "s", "e", "w"].filter((x) => x !== cw.labelSide));
+    for (const side of sides) {
+      const a = pillAnchor(side, w, h);
+      if (!C.rectsOverlap({ left: p.x - a[0], top: p.y - a[1], w, h }, pin, 2)) return side;
+    }
+    return cw.labelSide;
+  }
+
   /** 횡단보도 신호 알약 갱신. 선택한 경로(routeKeys)의 횡단보도만 크게, 나머지는 작고 반투명. 출처별 개수를 돌려줌 */
   function updateMarkers(nowSod, M, routeKeys) {
     const counts = { live: 0, chain: 0 };
@@ -225,11 +247,13 @@
       if (!S.map || !m) continue;
       const sel = routeKeys.has(key);
       const html = pillHtml(s, sel ? "pill sel" : "pill", "div");
-      if (m.html !== html) {
+      const h = sel ? 26 : 20;
+      const w = textWidth(pillText(s), 700, sel ? 15 : 12) + (sel ? 10 + 5 + 17 : 8 + 5 + 13) + 2;
+      const side = pillSide(cw, w, h);
+      if (m.html !== html || m.side !== side) {
         m.html = html;
-        const h = sel ? 26 : 20;
-        const w = textWidth(pillText(s), 700, sel ? 15 : 12) + (sel ? 10 + 5 + 17 : 8 + 5 + 13) + 2;
-        m.w = w; m.h = h; m.anchor = pillAnchor(cw.labelSide, w, h);
+        m.side = side;
+        m.w = w; m.h = h; m.anchor = pillAnchor(side, w, h);
         m.marker.setIcon(L.divIcon({ className: "sig-icon", html, iconSize: [w, h], iconAnchor: m.anchor }));
         m.marker.setZIndexOffset(sel ? 1100 : 1000);
       }
@@ -243,11 +267,13 @@
     const home = A.loadHome();
     const rec = A.loadRecord();
     const r = ROUTES.find((x) => x.id === selId);
-    const key = JSON.stringify([home, rec.length, rec.length ? rec[rec.length - 1][2] : 0, selId]);
+    const guide = S.mode === "guide";
+    const key = JSON.stringify([home, rec.length, rec.length ? rec[rec.length - 1][2] : 0, selId, guide]);
     if (key === S.homeKey) return;
     S.homeKey = key;
     S.homeLayer.clearLayers();
-    if (rec.length >= 2) {
+    // 안내 모드에서는 집 연결선(기록·골목길·점선)을 그리지 않음
+    if (rec.length >= 2 && !guide) {
       const pts = C.recordToRoute(rec, r && r.path ? r.path[0] : null, 30);
       if (pts.length >= 2) {
         L.polyline(pts, { pane: "routesDim", color: BLUE, weight: 5, opacity: 0.85, interactive: false,
@@ -266,6 +292,7 @@
     if (!S.map) return;
     const pos = A.usablePos();
     const home = A.loadHome();
+    const hasRecord = A.loadRecord().length >= 2;
     drawHome(selId);
     S.arrowPath = [];
     for (const r of ROUTES) {
@@ -278,9 +305,15 @@
       const geo = usable ? C.pathFromPosition(r.path, sel && near ? pos : null) : { solid: [], dashed: null };
       L1.hit.setLatLngs(usable ? r.path : []);
       L1.dim.setLatLngs(usable && !sel ? r.path : []);
-      // 점선: 집(또는 1.5km 안의 GPS) → 이 경로 첫 지점. GPS 가 이미 경로 위면 점선 없음
-      const o = usable && !(sel && geo.dashed === null && near) ? C.dashOrigin(home, pos, r.path, CFG.GPS_MAX_FROM_START_M) : null;
-      L1.dash.setLatLngs(o ? [[o.lat, o.lon], r.path[0]] : []).addTo(S.map);
+      // 집 → 이 경로 첫 지점 (안내 모드에서는 안 그림, GPS 가 이미 경로 위여도 안 그림)
+      //  선택한 경로에 걸은 길 기록이 있으면 기록이 우선 → 집에 있으면 저장된 골목길 실선 → 없으면 직선 점선
+      //  (GPS 가 집 밖 1.5km 안이면 GPS → 첫 지점 직선 점선)
+      const o = usable && S.mode !== "guide" && !(sel && geo.dashed === null && near)
+        ? C.dashOrigin(home, pos, r.path, CFG.GPS_MAX_FROM_START_M) : null;
+      const byRecord = sel && hasRecord;
+      const leg = o && o.from === "home" && !byRecord ? A.homeLeg(r.path[0]) : null;
+      L1.leg.setLatLngs(leg || []).setStyle(sel ? { color: BLUE, weight: 5 } : { color: "#A8B5C8", weight: 4 }).addTo(S.map);
+      L1.dash.setLatLngs(o && !leg && !byRecord ? [[o.lat, o.lon], r.path[0]] : []).addTo(S.map);
       if (sel) {
         L1.outline.setLatLngs(geo.solid).addTo(S.map);
         L1.main.setLatLngs(geo.solid).addTo(S.map);

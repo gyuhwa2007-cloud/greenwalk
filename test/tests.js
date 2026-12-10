@@ -651,6 +651,24 @@
       check("점선 시작: GPS 가 1.5km 안이면 GPS, 아니면 집, 둘 다 없으면 없음",
         o1.from === "gps" && o2.from === "home" && o2.lat === home.lat && C.dashOrigin(null, null, path, 1500) === null);
 
+      check("점선 시작: GPS 가 집 100m 안이면 집으로 봄 (골목길 선 사용)",
+        C.dashOrigin(home, { lat: home.lat + 0.0005, lon: home.lon }, path, 3000).from === "home" &&
+        C.dashOrigin(home, { lat: home.lat - 0.002, lon: home.lon }, path, 3000).from === "gps");
+
+      // 집 → 시작점 골목길 (OSRM)
+      check("골목길: OSRM 도보 주소는 좌표만 (집 lon,lat;시작 lon,lat)", C.osrmFootUrl({ lat: 37.5562, lon: 126.8418 }, [37.54949, 126.83625]) ===
+        "https://routing.openstreetmap.de/routed-foot/route/v1/foot/126.841800,37.556200;126.836250,37.549490?overview=full&geometries=geojson");
+      const ob = { code: "Ok", routes: [{ geometry: { type: "LineString", coordinates: [[126.8418, 37.5562], [126.84, 37.553], [126.8363, 37.5495]] } }] };
+      check("골목길: 응답 [lon, lat] → [lat, lon]", J(C.parseOsrmLine(ob)) === J([[37.5562, 126.8418], [37.553, 126.84], [37.5495, 126.8363]]));
+      check("골목길: 실패·이상한 응답 → null (직선 점선)", C.parseOsrmLine({ code: "NoRoute" }) === null && C.parseOsrmLine(null) === null &&
+        C.parseOsrmLine({ code: "Ok", routes: [{ geometry: { coordinates: [[1, 2]] } }] }) === null);
+      const starts = [[37.54949, 126.83625], [37.54949, 126.83625], [37.551, 126.8362]];
+      const st0 = { home: { lat: 37.5562, lon: 126.8418 }, legs: { [C.legKey(starts[0])]: [[1, 2], [3, 4]] } };
+      check("골목길: 같은 집이면 아직 없는 시작점만, 집이 바뀌면 전부 (같은 시작점은 한 번)",
+        J(C.legsToFetch(st0, { lat: 37.5562, lon: 126.8418 }, starts)) === J([starts[2]]) &&
+        C.legsToFetch(st0, { lat: 37.56, lon: 126.84 }, starts).length === 2 && C.legsToFetch(st0, null, starts).length === 0 &&
+        C.legKey(starts[0]) === "37.549490,126.836250");
+
       // 걸은 길 기록
       let rec = [];
       rec = C.addRecordPoint(rec, { lat: 37.55, lon: 126.84, acc: 10, t: 1000 });
@@ -708,6 +726,11 @@
         /u\.lang = "ko-KR"/.test(a) && /navigator\.vibrate/.test(a) && /navigator\.wakeLock\.request\("screen"\)/.test(a) &&
         />화면을 켜 두세요</.test(h));
       check("말풍선이 도착 핀을 피함", /obstacles = \[\{ left: ch\.x - PIN_ANCHOR\[0\]/.test(a));
+      check("골목길: OSRM 은 ui.js 의 fetchHomeLegs 한 곳에서만, 집 저장·다시 받기·빠진 시작점 때만 (출발하기·안내 아님)",
+        (a.match(/C\.osrmFootUrl\(/g) || []).length === 1 && /async function depart\(\)[\s\S]*?\n  \}/.exec(a)[0].indexOf("fetchHomeLegs") === -1 &&
+        !/maybePoll[\s\S]{0,40}fetchHomeLegs/.test(a));
+      check("지도 출처: '경로: OSRM / FOSSGIS'", /addAttribution\('경로: <a [^>]*>OSRM \/ FOSSGIS<\/a>'\)/.test(a));
+      check("신호 알약이 도착 핀을 피함 (pillSide)", /function pillSide/.test(a) && /rectsOverlap\([^)]*pin, 2\)/.test(a));
     }
     // ── 이모티콘 금지: 모든 파일 ──
     if (sources && sources.files && Object.values(sources.files).every((x) => typeof x === "string")) {

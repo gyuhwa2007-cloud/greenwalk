@@ -180,10 +180,44 @@
    * 집(또는 1.5km 안의 GPS 위치) → 경로 첫 지점 점선의 시작점.
    * GPS 가 경로 첫 지점 maxM 안이면 GPS, 아니면 집, 둘 다 없으면 null
    */
-  function dashOrigin(home, pos, path, maxM) {
-    if (pos && gpsNearRoute(path, pos, maxM)) return { lat: pos.lat, lon: pos.lon, from: "gps" };
+  function dashOrigin(home, pos, path, maxM, homeRadiusM) {
+    // 집에서 100m 안이면 GPS 가 아니라 "집"으로 봄 (집 → 시작점 골목길 선을 씀)
+    const atHome = home && pos && haversineMeters(pos.lat, pos.lon, home.lat, home.lon) <= (homeRadiusM || 100);
+    if (pos && !atHome && gpsNearRoute(path, pos, maxM)) return { lat: pos.lat, lon: pos.lon, from: "gps" };
     if (home) return { lat: home.lat, lon: home.lon, from: "home" };
     return null;
+  }
+
+  // ── 집 → 경로 시작점 골목길 (OSRM 도보 길찾기, 집 저장 때 한 번 받아 localStorage 에만) ──
+  const r6 = (x) => Math.round(Number(x) * 1e6) / 1e6;
+  /** 시작점 [lat, lon] → 저장 키 "37.549490,126.836250" */
+  function legKey(pt) { return Number(pt[0]).toFixed(6) + "," + Number(pt[1]).toFixed(6); }
+  function sameHome(a, b) { return !!a && !!b && r6(a.lat) === r6(b.lat) && r6(a.lon) === r6(b.lon); }
+  /** OSRM 도보 길찾기 주소: 좌표만 (lon,lat;lon,lat) */
+  function osrmFootUrl(home, start) {
+    return "https://routing.openstreetmap.de/routed-foot/route/v1/foot/" +
+      `${Number(home.lon).toFixed(6)},${Number(home.lat).toFixed(6)};${Number(start[1]).toFixed(6)},${Number(start[0]).toFixed(6)}` +
+      "?overview=full&geometries=geojson";
+  }
+  /** OSRM 응답 → [[lat, lon], ...] (GeoJSON 은 [lon, lat] 순서). 이상하면 null */
+  function parseOsrmLine(body) {
+    const r = body && body.code === "Ok" && Array.isArray(body.routes) ? body.routes[0] : null;
+    const c = r && r.geometry && r.geometry.coordinates;
+    if (!Array.isArray(c)) return null;
+    const pts = c.filter((q) => Array.isArray(q) && Number.isFinite(q[0]) && Number.isFinite(q[1])).map((q) => [r6(q[1]), r6(q[0])]);
+    return pts.length >= 2 ? pts : null;
+  }
+  /** 아직 골목길을 받지 않은 시작점 (집이 바뀌었으면 전부, 같으면 저장에 없는 시작점만) */
+  function legsToFetch(store, home, starts) {
+    if (!home) return [];
+    const same = store && store.legs && sameHome(store.home, home);
+    const seen = new Set();
+    return (starts || []).filter((st) => {
+      const k = legKey(st);
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return !same || !(k in store.legs);
+    });
   }
 
   /** 걸은 길 기록에 점 하나 더하기: 정확도 maxAcc(30m) 이내, 앞 점과 minMs(5초) 이상 차이날 때만 */
@@ -218,7 +252,7 @@
   }
 
   Object.assign(C, {
-    cleanHome, dashOrigin, addRecordPoint, recordToRoute, isArrived,
+    cleanHome, dashOrigin, legKey, sameHome, osrmFootUrl, parseOsrmLine, legsToFetch, addRecordPoint, recordToRoute, isArrived,
     haversineMeters, gpsNearRoute, pathFromPosition, updateCrossingTrack,
     pruneSamples, isStationary, rectsOverlap, placeBubbles,
   });

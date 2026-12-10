@@ -2,7 +2,8 @@
  * 이 파일이 하는 일: 화면 — 첫 화면(출발하기) → 실시간 확인 중 → 경로 카드 → 안내 모드, 설정, 1초마다 계산·그리기, 앱 시작
  *  - 공통 상태(S)와 화면 도우미를 window.GreenWalkApp 에 두고 map.js(지도) · poll.js(실시간 요청)와 함께 씀
  *  - 집 위치·걸은 길 기록은 이 휴대폰 localStorage 에만 저장하고 어떤 서버로도 보내지 않음
- *    (주소로 찾기만 주소 글자를 OpenStreetMap Nominatim 에 한 번 보냄, 주소 글자는 저장하지 않음)
+ *    (주소로 찾기만 주소 글자를 OpenStreetMap Nominatim 에 한 번 보냄, 주소 글자는 저장하지 않음.
+ *     집 저장 때 한 번 OSRM 도보 길찾기에 집·시작점 좌표만 보내 골목길 선을 받아 localStorage 에 둠)
  *  - "뛰세요" 안내는 없음
  */
 (function () {
@@ -20,7 +21,9 @@
     record: "greenwalk.walkRecord",   // [[lat, lon, t], ...] 걸은 길
     recordOn: "greenwalk.recordOn",   // "1" = 기록 켬
     voice: "greenwalk.voice",         // "0" = 음성 끔 (기본 켬)
+    legs: "greenwalk.homeLegs",       // { home, legs: { "lat,lon": [[lat, lon]...] | null } } 집 → 시작점 골목길
   };
+  const LEG_TIMEOUT_MS = 5000;
   const NOMINATIM_URL = "https://nominatim.openstreetmap.org/search?format=json&countrycodes=kr&limit=1&q=";
   const GPS_MAX_ACCURACY_M = 30;   // 측정·건넘 판단에 쓰는 최소 정확도
   const GPS_USE_ACCURACY_M = 60;   // 남은 거리 계산에 쓰는 최소 정확도
@@ -82,6 +85,7 @@
     // 지도 (map.js)
     map: null, markers: {}, lines: {}, me: null, meAcc: null, arrows: null, arrowPath: [], arrowKey: "",
     homeLayer: null, homeKey: "",
+    legs: null,            // 집 → 경로 시작점 골목길 (localStorage 에서 읽은 것)
   };
 
   /** 지금 시각 (서버 시각에 맞춘 ms, KST 하루 중 초) */
@@ -140,6 +144,61 @@
   }
   function loadRecord() {
     try { const v = JSON.parse(localStorage.getItem(KEYS.record)); return Array.isArray(v) ? v : []; } catch { return []; }
+  }
+  function loadLegs() {
+    try { const v = JSON.parse(localStorage.getItem(KEYS.legs)); return v && v.legs ? v : null; } catch { return null; }
+  }
+  /** 경로 시작점들 (A·B·C = ③ 서쪽 끝, D = ②, E = ①) */
+  const routeStarts = () => ROUTES.filter((r) => r.path && r.path.length).map((r) => r.path[0]);
+
+  /**
+   * 집 → 각 경로 시작점 골목길을 OSRM 도보 길찾기로 받음 (시작점마다 1번, 5초 넘으면 포기 → 직선 점선)
+   *  force: 집을 새로 저장했거나 "골목길 다시 받기" → 전부 다시. 아니면 아직 없는 시작점만 (시작점이 바뀐 경우)
+   *  보내는 것은 집·시작점 좌표뿐, 받은 선은 localStorage 에만. 출발하기·안내 때는 부르지 않음
+   * @returns {Promise<{got, total}|null>}
+   */
+  let legsBusy = false;
+  async function fetchHomeLegs(force) {
+    const home = loadHome();
+    if (!home || legsBusy) return null;
+    let store = loadLegs();
+    if (force || !store || !C.sameHome(store.home, home)) store = { home, legs: {} };
+    const todo = C.legsToFetch(store, home, routeStarts());
+    if (!todo.length) return null;
+    legsBusy = true;
+    try {
+      for (const st of todo) {
+        let line = null;
+        const ctl = new AbortController();
+        const timer = setTimeout(() => ctl.abort(), LEG_TIMEOUT_MS);
+        try {
+          const res = await fetch(C.osrmFootUrl(home, st), { signal: ctl.signal, cache: "no-store" });
+          const pts = res.ok ? C.parseOsrmLine(await res.json()) : null;
+          if (pts) line = [[home.lat, home.lon], ...pts, [st[0], st[1]]];
+        } catch { /* 실패·5초 넘음 → 직선 점선 */ }
+        clearTimeout(timer);
+        store.legs[C.legKey(st)] = line;
+      }
+      if (C.sameHome(loadHome(), home)) {
+        try { localStorage.setItem(KEYS.legs, JSON.stringify(store)); } catch { /* 저장 공간 부족 */ }
+        S.legs = store;
+      }
+    } finally {
+      legsBusy = false;
+      S.homeKey = "";
+    }
+    const vals = Object.values(store.legs);
+    return { got: vals.filter(Boolean).length, total: vals.length };
+  }
+  /** 지도용: 이 시작점까지 저장된 골목길 (없거나 실패면 null → 직선 점선) */
+  function homeLeg(start) {
+    const st = S.legs;
+    if (!st || !C.sameHome(st.home, loadHome())) return null;
+    return st.legs[C.legKey(start)] || null;
+  }
+  function legsText() {
+    const st = S.legs && C.sameHome(S.legs.home, loadHome()) ? Object.values(S.legs.legs) : [];
+    return st.length ? `${st.filter(Boolean).length}/${st.length} 받음` : "없음";
   }
   const recordOn = () => localStorage.getItem(KEYS.recordOn) === "1";
   const voiceOn = () => localStorage.getItem(KEYS.voice) !== "0";
@@ -213,6 +272,8 @@
     $("settings-welcome").hidden = !!(loadCode() && sp.normal && loadHome());
     $("home-status").textContent = loadHome() ? "저장됨" : "저장 안 됨";
     $("btn-home-clear").disabled = !loadHome();
+    $("btn-legs-refetch").disabled = !loadHome() || legsBusy;
+    $("legs-status").textContent = legsText();
     $("rec-on").checked = recordOn();
     $("rec-count").textContent = `${loadRecord().length}개 지점`;
     $("sp-normal").textContent = kmhText(sp.normal);
@@ -259,10 +320,22 @@
   // ── 집 위치: 지도에서 고르기 / 현재 위치로 저장 / 주소로 찾기 (좌표만 저장) ──
   const hp = { map: null, pin: null };
   function homeSaved(how) {
-    showMsg($("home-msg"), `집 위치를 저장했어요 (${how}). 이 휴대폰에만 있어요.`, "ok");
+    showMsg($("home-msg"), `집 위치를 저장했어요 (${how}). 이 휴대폰에만 있어요. 골목길을 받는 중…`, "ok");
     closeHomePick();
     renderSettings();
+    refetchLegs(how);
   }
+  /** 골목길 받기 (집 저장 직후, "골목길 다시 받기") */
+  async function refetchLegs(how) {
+    $("btn-legs-refetch").disabled = true;
+    const r = await fetchHomeLegs(true);
+    renderSettings();
+    if (!r) return;
+    const head = how ? `집 위치를 저장했어요 (${how}). ` : "";
+    if (r.got === r.total) showMsg($("home-msg"), `${head}골목길 ${r.got}개를 받았어요.`, "ok");
+    else showMsg($("home-msg"), `${head}골목길 ${r.got}/${r.total}개만 받았어요. 못 받은 곳은 직선 점선으로 보여요.`, "warn");
+  }
+  $("btn-legs-refetch").addEventListener("click", () => refetchLegs(""));
   function openHomePick(center, question) {
     $("home-pick").hidden = false;
     $("home-pick-q").textContent = question || "지도를 길게 누르거나, 가운데 십자에 맞추고 저장하세요";
@@ -337,6 +410,8 @@
   });
   $("btn-home-clear").addEventListener("click", () => {
     localStorage.removeItem(KEYS.home);
+    localStorage.removeItem(KEYS.legs);
+    S.legs = null;
     S.homeKey = "";
     showMsg($("home-msg"), "집 위치를 지웠어요.", "ok");
     renderSettings();
@@ -894,7 +969,7 @@
   // map.js · poll.js 에서 쓰는 것
   Object.assign(A, {
     C, CFG, S, $, esc, showMsg, ROUTES, CW_KEYS,
-    loadCode, loadHome, loadRecord, clockNow, usablePos, nearRoute, selectRoute,
+    loadCode, loadHome, loadRecord, homeLeg, clockNow, usablePos, nearRoute, selectRoute,
   });
 
   // ───────────────────────── 시작 (map.js · poll.js 를 다 읽은 뒤) ─────────────────────────
@@ -902,6 +977,9 @@
     A.initMap();
     startPositionWatch();
     renderVoiceBtn();
+    // 골목길: 저장된 것을 읽고, 집은 있는데 아직 없는 시작점(예전 버전·시작점 바뀜)만 한 번 받음
+    S.legs = loadLegs();
+    if (loadHome()) fetchHomeLegs(false);
     // 앱을 열면 첫 화면 (실시간 호출 0회). 신호표만 미리 읽어 둠
     A.tableReady = A.loadSignalTable();
     show("cover");

@@ -20,6 +20,8 @@
   -->
   <iframe id="frame" title="GreenWalk"></iframe>
   <div id="side"><h2 id="result">실행 중…</h2><ul id="out"></ul></div>
+  <script src="../config.js"></script>
+  <script src="../geo.js"></script>
   <script>
   (async function () {
     "use strict";
@@ -57,10 +59,15 @@
     localStorage.setItem("greenwalk.home", JSON.stringify(HOME));
     localStorage.setItem("greenwalk.recordOn", "1");
     localStorage.setItem("greenwalk.walkRecord", JSON.stringify(RECORD));
+    // 집 → 시작점 골목길: 이미 받아 둔 상태 (그래서 앱을 열어도 길찾기 서버를 부르지 않아야 함)
+    const GC = window.GreenWalkCalc, GCFG = window.GREENWALK_CONFIG;
+    const STARTS = [...new Map(GCFG.routes.map((r) => [GC.legKey(r.path[0]), r.path[0]])).values()];
+    localStorage.setItem("greenwalk.homeLegs", JSON.stringify({ home: HOME, legs: Object.fromEntries(STARTS.map((st) =>
+      [GC.legKey(st), [[HOME.lat, HOME.lon], [(HOME.lat + st[0]) / 2 + 0.0004, (HOME.lon + st[1]) / 2], [st[0], st[1]]]])) }));
 
     // ── 가짜 서버·GPS·음성 (index.html 의 다른 스크립트보다 먼저 실행) ──
     const MOCK = `<script>
-      window.__T = { reqs: [], spoken: [], vibes: [], apiMode: "ok" };
+      window.__T = { reqs: [], spoken: [], vibes: [], apiMode: "ok", routeMode: "ok" };
       (function () {
         const realFetch = window.fetch.bind(window);
         const json = (obj, status) => new Response(JSON.stringify(obj), { status: status || 200, headers: { "Content-Type": "application/json" } });
@@ -68,7 +75,7 @@
           const u = String(url && url.url ? url.url : url);
           const h = init && init.headers ? JSON.stringify(init.headers) : "";
           const b = init && init.body ? String(init.body) : "";
-          if (u.includes("/api/") || u.includes("nominatim")) __T.reqs.push({ url: u, headers: h, body: b, t: Date.now() });
+          if (u.includes("/api/") || u.includes("nominatim") || u.includes("routing.openstreetmap.de")) __T.reqs.push({ url: u, headers: h, body: b, t: Date.now() });
           if (u.includes("/api/signal")) {
             const ids = new URL(u, document.baseURI).searchParams.get("ids").split(",").map(Number);
             if (__T.apiMode === "fail") return Promise.resolve(json({ error: "upstream" }, 502));
@@ -79,6 +86,12 @@
             });
             return Promise.resolve(json({ serverNow: now, signals: ids.map((id) =>
               __T.apiMode === "errors" ? { id, error: "unavailable" } : { id, observedAt: now, peds }) }));
+          }
+          if (u.includes("routing.openstreetmap.de")) {
+            if (__T.routeMode === "fail") return Promise.resolve(json({ code: "Error" }, 500));
+            const q = u.split("/foot/")[1].split("?")[0].split(/[;,]/).map(Number); // [집lon, 집lat, 시작lon, 시작lat]
+            return Promise.resolve(json({ code: "Ok", routes: [{ geometry: { type: "LineString", coordinates:
+              [[q[0], q[1]], [(q[0] + q[2]) / 2, (q[1] + q[3]) / 2 + 0.0003], [q[2], q[3]]] } }] }));
           }
           if (u.includes("nominatim")) return Promise.resolve(json([{ lat: "37.5509", lon: "126.8421" }]));
           return realFetch(url, init);
@@ -109,6 +122,7 @@
       const $ = (id) => D.getElementById(id);
       const T = F.__T;
       const api = () => T.reqs.filter((r) => r.url.includes("/api/signal"));
+      const routing = () => T.reqs.filter((r) => r.url.includes("routing.openstreetmap.de"));
       const idsOf = (r) => new URL(r.url, location.href).searchParams.get("ids").split(",").map(Number);
 
       // ════ 1. 첫 화면: 실시간 호출 0회 ════
@@ -128,6 +142,7 @@
       F.localStorage.setItem("greenwalk.home", JSON.stringify(HOME));
       $("btn-cover-settings").click(); $("btn-back").click();
       check("첫 화면: 집 저장 후 다시 켜짐, 실시간 호출은 여전히 0회", !$("btn-depart").disabled && api().length === 0);
+      check("골목길: 이미 받아 둔 집이면 앱을 열어도 길찾기 서버를 부르지 않음", routing().length === 0, routing().length);
       if (stop === "cover") { window.__stageDone = true; return; }
 
       // ════ 2. 출발하기: 제자리여도 5곳 1회 → "실시간" ════
@@ -146,13 +161,34 @@
       check("출발하기: 실패 알림 없음", $("live-fail").hidden);
       const S = F.GreenWalkApp.S, C = F.GreenWalkCalc;
       const ok = S.results.filter((r) => r.ok);
-      const first = D.querySelector(".rcard").dataset.route;
-      const bestR = ok.find((r) => r.route.id === first);
-      check("추천 = 비교 시각(최악 대기 기준)이 가장 빠른 경로", !!bestR && ok.every((r) => C.compareSodOf(r) >= C.compareSodOf(bestR) - 1),
-        ok.map((r) => r.route.id + ":" + Math.round(C.compareSodOf(r))).join(" "));
+      // 같은 1초 계산(tick)에서 정한 추천 S.best 와 결과 S.results 를 비교 (화면 카드는 한 tick 늦을 수 있음)
+      const bestR = ok.find((r) => r.route.id === S.best.id);
+      const okDetail = "best=" + S.best.id + " " + ok.map((r) => r.route.id + ":" + Math.round(C.compareSodOf(r)) + (r.unreliable ? "(정보 없음)" : "")).join(" ");
+      if (ok.every((r) => r.unreliable)) {
+        // 시간대에 따라 모든 경로에 신호 정보 없는 횡단보도가 있을 수 있음 → 걷는 거리가 가장 짧은 경로 + 안내 문구
+        check("추천: 모든 경로가 '정보 없음 포함'이면 걷는 거리가 가장 짧은 경로 + '신호 정보가 부족해요' 문구",
+          !!bestR && ok.every((r) => C.routeDistanceM(r.route) >= C.routeDistanceM(bestR.route)) &&
+          /신호 정보가 부족해요 · 걸으면서 실시간으로 안내해요/.test($("sheet-info").textContent), okDetail);
+      } else {
+        check("추천 = 비교 시각(최악 대기 기준)이 가장 빠른 경로", !!bestR && ok.every((r) => C.compareSodOf(r) >= C.compareSodOf(bestR) - 1), okDetail);
+      }
       check("카드: '신호 횡단보도 N'", /신호 횡단보도 \d/.test(D.querySelector(".rcard .rc-meta").textContent));
-      check("지도: 집 아이콘 + 집(또는 GPS) → 경로 첫 지점 점선", !!D.querySelector(".home-icon svg") &&
-        Object.values(S.lines).some((l) => l.dash.getLatLngs().length === 2));
+      const ls = Object.values(S.lines);
+      check("지도: 집 아이콘 + 저장된 골목길 실선 (받아 둔 경로는 점선 없음)", !!D.querySelector(".home-icon svg") &&
+        ls.some((l) => l.leg.getLatLngs().length >= 3) && ls.every((l) => !(l.leg.getLatLngs().length && l.dash.getLatLngs().length)),
+        ls.map((l) => l.leg.getLatLngs().length + "/" + l.dash.getLatLngs().length).join(" "));
+      check("지도: 선택한 경로는 걸은 길 기록이 우선 (골목길·점선 대신 기록 실선)", (() => {
+        const sl = S.lines[D.querySelector(".rcard.sel").dataset.route];
+        return sl.leg.getLatLngs().length === 0 && sl.dash.getLatLngs().length === 0 &&
+          S.homeLayer.getLayers().some((x) => x instanceof F.L.Polyline);
+      })());
+      check("출발하기: 길찾기 서버 호출 없음", routing().length === 0);
+      check("지도 출처에 '경로: OSRM / FOSSGIS'", /경로: OSRM \/ FOSSGIS/.test(D.querySelector(".leaflet-control-attribution").textContent));
+      const pinR = D.querySelector(".pin-icon").getBoundingClientRect();
+      const hitPin = [...D.querySelectorAll(".sig-icon")].map((e) => e.getBoundingClientRect())
+        .filter((b) => b.left < pinR.right - 2 && b.right > pinR.left + 2 && b.top < pinR.bottom - 2 && b.bottom > pinR.top + 2);
+      check("도착 핀이 신호 알약을 가리지 않음 (작은 핀 + 알약이 핀을 피함)", hitPin.length === 0 && pinR.width <= 40,
+        hitPin.length + " / pin " + Math.round(pinR.width));
       if (stop === "depart") { window.__stageDone = true; return; }
 
       await sleep(12000);
@@ -177,6 +213,9 @@
         g.map((r) => r.url).join(" "));
       check("안내 모드: 음성 버튼(스피커 SVG), 기본 켬", !!$("btn-voice").querySelector("svg") && $("btn-voice").getAttribute("aria-pressed") === "true");
       check("안내 모드: 큰 안내 문구가 보임", !$("guide-panel").hidden && $("gp-text").textContent.length > 0);
+      check("안내 모드: 집 연결선(점선·골목길·기록) 없음", Object.values(S.lines).every((l) => l.dash.getLatLngs().length === 0 &&
+        l.leg.getLatLngs().length === 0) && !S.homeLayer.getLayers().some((x) => x instanceof F.L.Polyline));
+      check("안내 모드: 길찾기 서버 호출 없음", routing().length === 0);
       if (stop === "guide") { window.__stageDone = true; return; }
 
       // ════ 5. 도착: 교회 30m 안 → 안내 종료, 첫 화면 ════
@@ -218,10 +257,35 @@
         nom[0].url.startsWith("https://nominatim.openstreetmap.org/search?format=json&countrycodes=kr") &&
         new URL(nom[0].url).searchParams.get("q") === "화곡동 테스트", nom.map((r) => r.url).join(" "));
 
-      // ════ 8. 개인정보: 집 좌표·걸은 길·GPS 좌표가 어떤 요청에도 없음 ════
-      const all = T.reqs.map((r) => r.url + " " + r.headers + " " + r.body).join("\n");
+      // ════ 7-1. 집 저장 → 골목길 한 번 (시작점마다 1회, 좌표만) ════
+      const NS = STARTS.length;
+      await until(() => routing().length === NS && !$("btn-legs-refetch").disabled, 8000);
+      const nh = JSON.parse(saved);
+      check(`골목길: 집 저장 때 시작점마다 한 번 (${NS}회), 주소는 집·시작점 좌표만`, routing().length === NS && routing().every((r, i) =>
+        r.url === GC.osrmFootUrl(nh, STARTS[i]) && r.headers === "" && r.body === ""), routing().map((r) => r.url).join(" "));
+      const st1 = JSON.parse(F.localStorage.getItem("greenwalk.homeLegs"));
+      check("골목길: 받은 선은 localStorage 에 저장 (새 집 기준)", GC.sameHome(st1.home, nh) &&
+        Object.values(st1.legs).every((x) => Array.isArray(x) && x.length >= 3) && /받음/.test($("legs-status").textContent));
+      // 실패하면 직선 점선
+      T.routeMode = "fail";
+      $("btn-legs-refetch").click();
+      await until(() => routing().length === 2 * NS && !$("btn-legs-refetch").disabled, 8000);
+      const st2 = JSON.parse(F.localStorage.getItem("greenwalk.homeLegs"));
+      check("골목길 다시 받기: 실패하면 선 없음(null)으로 저장 + 안내", routing().length === 2 * NS &&
+        Object.values(st2.legs).every((x) => x === null) && /직선 점선/.test($("home-msg").textContent), $("home-msg").textContent);
+      T.setPos(nh.lat, nh.lon, 8);
+      $("btn-back").click();
+      await sleep(1800);
+      const ls2 = Object.values(F.GreenWalkApp.S.lines);
+      check("골목길 실패 → 지금처럼 직선 점선", ls2.every((l) => l.leg.getLatLngs().length === 0) &&
+        ls2.some((l) => l.dash.getLatLngs().length === 2), ls2.map((l) => l.leg.getLatLngs().length + "/" + l.dash.getLatLngs().length).join(" "));
+      check("골목길: 다른 때(출발하기·안내·화면 갱신)는 길찾기 서버 호출 없음", routing().length === 2 * NS, routing().length);
+
+      // ════ 8. 개인정보: 집 좌표·걸은 길·GPS 좌표가 길찾기 외 어떤 요청에도 없음 ════
+      SECRET_STRINGS.push(String(nh.lat).slice(0, 7), String(nh.lon).slice(0, 8));
+      const all = T.reqs.filter((r) => !r.url.includes("routing.openstreetmap.de")).map((r) => r.url + " " + r.headers + " " + r.body).join("\n");
       const leaked = SECRET_STRINGS.filter((x) => all.includes(x));
-      check("개인정보: 집 좌표·걸은 길 기록이 어떤 요청(URL·헤더·본문)에도 없음", leaked.length === 0, leaked.join(","));
+      check("개인정보: 집 좌표·걸은 길 기록이 길찾기(OSRM) 말고 어떤 요청(URL·헤더·본문)에도 없음", leaked.length === 0, leaked.join(","));
       check("개인정보: /api/signal 요청에는 교차로 번호와 비밀 코드만", api().every((r) =>
         /^\/api\/signal\?ids=[\d,]+$/.test(new URL(r.url, location.href).pathname + new URL(r.url, location.href).search) &&
         r.body === "" && Object.keys(JSON.parse(r.headers || "{}")).join(",") === "X-Access-Code"));
