@@ -52,7 +52,9 @@
       { pane, color, weight, opacity: 1, interactive: false, lineCap: "round", lineJoin: "round" }, extra));
     for (const r of ROUTES) {
       const pick = (e) => { if (e) L.DomEvent.stopPropagation(e); A.selectRoute(r.id, true); };
-      const hit = L.polyline([], { pane: "routesDim", color: "#000", weight: 22, opacity: 0, interactive: true }).addTo(map);
+      // 누르는 영역 (지도까지 전달하지 않음 → 경로 선을 누르면 "빈 곳 누름"이 아님)
+      const hit = L.polyline([], { pane: "routesDim", color: "#000", weight: 22, opacity: 0, interactive: true,
+        bubblingMouseEvents: false }).addTo(map);
       const dim = line("routesDim", "#A8B5C8", 5).addTo(map);
       const outline = line("routesSel", "#fff", 12);
       const main = line("routesSel", BLUE, 8);
@@ -72,7 +74,8 @@
         L.polyline(cw.ends, { color: "#fff", weight: 7, opacity: 1, interactive: false }).addTo(map);
         L.polyline(cw.ends, { color: "#8A8F98", weight: 7, opacity: 0.9, dashArray: "2 3", interactive: false }).addTo(map);
       }
-      S.markers[key] = { marker: L.marker([cw.lat, cw.lon], { keyboard: false, zIndexOffset: 1000 }).addTo(map),
+      // 알약을 누른 건 "빈 곳 누름"이 아님 (click 을 받아 지도로 넘기지 않음)
+      S.markers[key] = { marker: L.marker([cw.lat, cw.lon], { keyboard: false, zIndexOffset: 1000 }).on("click", () => {}).addTo(map),
         html: "", w: 0, h: 0, anchor: [0, 0] };
     }
     // 도착(교회): 빨간 물방울 핀 + 흰 글씨 "도착"
@@ -80,10 +83,18 @@
     L.marker([ch.lat, ch.lon], {
       icon: L.divIcon({ className: "pin-icon", html: ICON_PIN, iconSize: PIN_SIZE, iconAnchor: PIN_ANCHOR }),
       title: ch.label, zIndexOffset: 1200, keyboard: false,
-    }).addTo(map);
+    }).on("click", () => {}).addTo(map);
     // 집 아이콘·걸은 길 (drawHome 이 채움)
     S.homeLayer = L.layerGroup().addTo(map);
     map.on("zoomend", () => { layoutBubbles(); drawArrows(); });
+    // 지도 빈 곳을 짧게 한 번 누름 (끌기·두 손가락 확대 뒤에는 click 이 오지 않음, 선·말풍선·알약은 지도까지 안 옴)
+    //  두 번 빠르게 누르기(확대)는 숨기기로 치지 않음 → 0.25초 기다렸다가 판단
+    let tapTimer = null;
+    map.on("click", () => {
+      clearTimeout(tapTimer);
+      tapTimer = setTimeout(() => A.onMapTap && A.onMapTap(), 250);
+    });
+    map.on("dblclick zoomstart movestart", () => clearTimeout(tapTimer));
   }
 
   /** 현재 위치 파란 점 (첫 위치가 잡힐 때 만듦) */

@@ -179,7 +179,7 @@
       check("지도: 집 아이콘 + 저장된 골목길 실선 (받아 둔 경로는 점선 없음)", !!D.querySelector(".home-icon svg") &&
         ls.some((l) => l.leg.getLatLngs().length >= 3) && ls.every((l) => !(l.leg.getLatLngs().length && l.dash.getLatLngs().length)),
         ls.map((l) => l.leg.getLatLngs().length + "/" + l.dash.getLatLngs().length).join(" "));
-      const selLine = () => S.lines[S.sel.fittedId];
+      const selLine = () => S.lines[(S.lastSel && S.lastSel.route.id) || S.sel.fittedId];
       const near6 = (ll, lat, lon) => Math.abs(ll.lat - lat) < 1e-6 && Math.abs(ll.lng - lon) < 1e-6;
       check("지도: 선택한 경로는 걸은 길 기록이 우선 (기록 → 경로가 한 줄 파란 실선, 골목길·점선 없음)", (() => {
         const sl = selLine(), m = sl.main.getLatLngs();
@@ -226,6 +226,74 @@
       await until(() => api().length === 2 && !$("btn-recalc").disabled, 9000);
       check("다시 계산: 실시간 1회 더 (5곳)", api().length === 2 && idsOf(api()[1]).length === 5, api().length);
 
+      // ════ 3-1. 지도만 크게 보기 (지도 빈 곳 한 번 누름) ════
+      // 실제 화면 좌표로 누름: 그 자리 맨 위 요소에 mousedown → mouseup → click
+      const tapAt = (x, y) => {
+        const el = D.elementFromPoint(x, y);
+        for (const type of ["mousedown", "mouseup", "click"]) {
+          el.dispatchEvent(new F.MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, view: F }));
+        }
+        return el;
+      };
+      /** 지도 빈 곳: 지도 타일(또는 지도 바탕)이 맨 위인 점 */
+      const emptySpot = () => {
+        const mr = $("map").getBoundingClientRect(), top = $("sheet").getBoundingClientRect().top;
+        for (let y = 120; y < top - 20; y += 17) for (let x = 20; x < mr.width - 70; x += 23) {
+          const el = D.elementFromPoint(x, y);
+          if (el && (el.classList.contains("leaflet-tile") || el.classList.contains("leaflet-container"))) return [x, y];
+        }
+        return null;
+      };
+      const hiddenUi = () => $("screen-main").classList.contains("map-only");
+      const offscreen = () => $("sheet").getBoundingClientRect().top >= F.innerHeight - 1 &&
+        D.querySelector(".fab-col").getBoundingClientRect().bottom <= 1 && getComputedStyle($("live-badge")).opacity === "0";
+      {
+        const spot = emptySpot();
+        const selBefore = S.sel.fittedId;
+        tapAt(spot[0], spot[1]);
+        await sleep(600);
+        check("지도 빈 곳 한 번 누름 → 아래 카드·오른쪽 버튼·배지 숨김 (지도·선·알약은 그대로, 0.2초 이동)", hiddenUi() && offscreen() &&
+          D.querySelectorAll(".sig-icon").length === 8 && selLine().main.getLatLngs().length > 2 && S.sel.fittedId === selBefore &&
+          getComputedStyle($("sheet")).transitionDuration.split(",")[0].trim() === "0.2s", String(spot));
+        tapAt(spot[0], spot[1]);
+        await sleep(600);
+        check("지도 빈 곳 다시 누름 → 전부 다시 보임", !hiddenUi() && $("sheet").getBoundingClientRect().top < F.innerHeight - 100 &&
+          getComputedStyle($("live-badge")).opacity === "1");
+        // 경로 선(선택 안 된 경로)을 누름 → 경로 선택만, 숨기지 않음
+        let hitEl = null, hitId = null;
+        for (const r of F.GreenWalkApp.ROUTES.filter((r) => r.id !== S.sel.fittedId)) {
+          for (let i = 0; i < r.path.length - 1 && !hitEl; i++) for (const u of [0.3, 0.5, 0.7]) {
+            const a = S.map.latLngToContainerPoint(r.path[i]), b = S.map.latLngToContainerPoint(r.path[i + 1]);
+            const x = a.x + (b.x - a.x) * u, y = a.y + (b.y - a.y) * u;
+            const el = D.elementFromPoint(x, y);
+            if (y < $("sheet").getBoundingClientRect().top - 10 && el && el.tagName === "path" && el.classList.contains("leaflet-interactive") &&
+              Object.values(S.lines).find((l) => l.hit.getElement && l.hit.getElement() === el) === S.lines[r.id]) {
+              hitEl = [x, y]; hitId = r.id; break;
+            }
+          }
+          if (hitEl) break;
+        }
+        if (hitEl) {
+          tapAt(hitEl[0], hitEl[1]);
+          await sleep(600);
+          check("경로 선을 누름 → 그 경로 선택만, 화면은 숨기지 않음", !hiddenUi() && S.sel.manualId === hitId, hitId + " / " + S.sel.manualId);
+        } else {
+          check("경로 선을 누름 → 안 숨김 (누를 수 있는 경로 선 자리를 못 찾음)", false);
+        }
+        // 신호 알약을 누름 → 숨기지 않음
+        const pill = D.querySelector(".sig-icon").getBoundingClientRect();
+        tapAt(pill.left + pill.width / 2, pill.top + pill.height / 2);
+        await sleep(600);
+        check("신호 알약을 누름 → 숨기지 않음", !hiddenUi());
+        // 끌어서 움직이기 → 숨기지 않음
+        S.map.panBy([40, 0], { animate: false });
+        await sleep(600);
+        check("지도를 움직이기만 함 → 숨기지 않음", !hiddenUi());
+        S.sel.manualId = null; // 추천 경로로 되돌림
+        F.GreenWalkApp.selectRoute(S.best.id, false);
+        await sleep(1200);
+      }
+
       // ════ 4. 안내시작: 다음 교차로 하나만 ════
       const selId = D.querySelector(".rcard.sel").dataset.route;
       const route = F.GreenWalkApp.ROUTES.find((r) => r.id === selId);
@@ -244,6 +312,13 @@
         l.leg.getLatLngs().length === 0) && !S.homeLayer.getLayers().some((x) => x instanceof F.L.Polyline) &&
         !selLine().main.getLatLngs().some((ll) => Math.abs(ll.lat - HOME.lat) < 2e-4 && Math.abs(ll.lng - HOME.lon) < 2e-4));
       check("안내 모드: 길찾기 서버 호출 없음", routing().length === 0);
+      {
+        const spot = emptySpot() || [60, 500];
+        tapAt(spot[0], spot[1]);
+        await sleep(600);
+        check("안내 모드: 지도 빈 곳을 눌러도 숨기지 않음 (안내 문구 그대로)", !hiddenUi() && !$("guide-panel").hidden &&
+          getComputedStyle($("guide-panel")).opacity === "1");
+      }
       if (stop === "guide") { window.__stageDone = true; return; }
 
       // ════ 5. 도착: 교회 30m 안 → 안내 종료, 첫 화면 ════

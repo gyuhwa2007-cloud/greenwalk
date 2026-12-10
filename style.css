@@ -337,3 +337,13 @@ input[type="text"] {
 .set-sheet .btn.primary { margin-top: 14px; }
 .set-sheet input { margin-top: 4px; }
 .set-sheet .home-map-wrap { height: 240px; }
+
+/* ── 지도만 크게 보기: 지도 빈 곳을 한 번 누르면 (아래 시트는 아래로, 위 버튼·배지는 위로, 0.2초) ── */
+.main-screen .sheet, .main-screen .fab-col, .main-screen .live-badge, .main-screen .quota-banner, .main-screen .map-note {
+  transition: transform .2s ease, opacity .2s ease;
+}
+.main-screen.map-only .sheet { transform: translateY(calc(100% + 16px)); pointer-events: none; }
+.main-screen.map-only .fab-col, .main-screen.map-only .live-badge,
+.main-screen.map-only .quota-banner, .main-screen.map-only .map-note {
+  transform: translateY(calc(-100% - 80px)); opacity: 0; pointer-events: none;
+}

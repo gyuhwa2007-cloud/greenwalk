@@ -768,6 +768,10 @@
       check("골목길: 앱을 열 때 조용히 다시 받기(하루 3번), '다시 받기' 버튼 없음, 그릴 때 정리(cleanLeg)",
         /retryHomeLegsOnOpen\(\);/.test(a) && /legsRetryAllowed\(rec, today, LEG_RETRY_PER_DAY\)/.test(a) &&
         !/btn-legs-refetch/.test(a + h) && /C\.cleanLeg\(line, start, CFG\.GANGSEO_LON_W\)/.test(a));
+      check("지도만 크게 보기: 경로 카드 화면에서만(안내 모드 끔), 빈 곳 click 만(두 번 누름·움직임 취소), 선·알약은 지도로 안 넘김",
+        /if \(S\.phase !== "results" \|\| \$\("screen-main"\)\.hidden\) return;/.test(a) && /map\.on\("dblclick zoomstart movestart"/.test(a) &&
+        /bubblingMouseEvents: false/.test(a) && /function setMode\(mode\) \{\s*S\.mode = mode;\s*setMapOnly\(false\);/.test(a) &&
+        !/home-map[\s\S]{0,300}onMapTap/.test(a));
       check("지도 출처: '경로: OSRM / FOSSGIS'", /addAttribution\('경로: <a [^>]*>OSRM \/ FOSSGIS<\/a>'\)/.test(a));
       check("신호 알약이 도착 핀을 피함 (pillSide)", /function pillSide/.test(a) && /rectsOverlap\([^)]*pin, 2\)/.test(a));
     }

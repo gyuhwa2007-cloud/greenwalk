@@ -266,6 +266,7 @@
     S.passed = []; S.tracks = {}; S.guide = null; S.best = { id: null, since: 0 };
     S.sel = { manualId: null, fittedId: null, shownCardId: null };
     S.phase = "loading";
+    setMapOnly(false);
     show("loading");
     await A.tableReady;
     const ok = await A.departCall();
@@ -848,8 +849,19 @@
   });
 
   // ───────────────────────── 안내 모드 ─────────────────────────
+  // ── 지도만 크게 보기 (경로 카드 화면에서 지도 빈 곳을 한 번 누르면 토글, 안내 모드에서는 끔) ──
+  function setMapOnly(on) {
+    S.mapOnly = !!on && S.phase === "results";
+    $("screen-main").classList.toggle("map-only", S.mapOnly);
+  }
+  A.onMapTap = () => {
+    if (S.phase !== "results" || $("screen-main").hidden) return;
+    setMapOnly(!S.mapOnly);
+  };
+
   function setMode(mode) {
     S.mode = mode;
+    setMapOnly(false);
     S.phase = mode === "guide" ? "guide" : "results";
     S.voice.lastKind = null;
     if (mode === "guide") keepAwake(); else releaseAwake();
@@ -872,6 +884,7 @@
   });
   /** 안내 종료(또는 도착): 실시간 요청을 멈추고 첫 화면으로 */
   function endTrip() {
+    setMapOnly(false);
     releaseAwake();
     if ("speechSynthesis" in window) window.speechSynthesis.cancel();
     S.mode = "browse";
