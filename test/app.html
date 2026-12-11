@@ -497,6 +497,83 @@
       const rec = JSON.parse(F.localStorage.getItem("greenwalk.walkRecord") || "[]");
       check("걸은 길 기록: 켜 두면 휴대폰(localStorage)에 5초 간격으로 쌓임", rec.length > RECORD.length &&
         rec.slice(1).every((q, i) => q[2] - rec[i][2] >= 5000), rec.length);
+
+      // ════ 9. 안내시작 = 내 위치 기준 (경로 첫 지점 1.5km 안, 안내 모드는 정확도 100m) ════
+      {
+        const AS = F.GreenWalkApp.S;
+        T.apiMode = "ok";
+        const toResults = async () => {
+          if (AS.phase === "guide") { $("btn-guide-stop").click(); await sleep(300); }
+          if ($("screen-main").hidden) {
+            if (!$("screen-settings").hidden) $("btn-back").click();
+            $("btn-depart").click();
+            await until(() => !$("screen-main").hidden && AS.phase === "results" && AS.lastSel, 9000);
+          }
+          await sleep(1300);
+        };
+        const startGuide = async () => { $("btn-guide-start").click(); await sleep(1500); };
+        const dLat = (m) => m / 111195;
+        await toResults();
+        const r9 = AS.lastSel.route, st = r9.path[0];
+        // 시작점에서 북쪽으로 500m (경로 선에서 떨어진 곳), 정확도 80m
+        const p500 = [st[0] + dLat(500), st[1]];
+        T.setPos(p500[0], p500[1], 80);
+        await sleep(1500);
+        check("결과 화면: 정확도 80m 는 60m 기준이라 '집 출발 기준' (같은 위치라도)", AS.lastSel.homeBased === true &&
+          /집 출발 기준/.test(D.querySelector(".rcard.sel").textContent));
+        // 설정 "정보 · 내 위치": GPS 정확도 · 시작점까지 + 이유 한 줄
+        $("btn-settings").click();
+        await sleep(1200);
+        check("설정 '내 위치': 'GPS 정확도 80m · 시작점까지 ○m' + '정확도 60m 초과 → 집 출발 기준'",
+          /^GPS 정확도 80m · 시작점까지 (49\d|50\d|51\d)m$/.test($("v-gps").textContent) && $("v-gps-why").textContent === "정확도 60m 초과 → 집 출발 기준",
+          $("v-gps").textContent + " / " + $("v-gps-why").textContent);
+        $("btn-back").click();
+        await sleep(800);
+        await startGuide();
+        const sel1 = AS.lastSel;
+        const D1 = sel1 && sel1.rem.distanceToNext;
+        check("안내 중: 정확도 80m · 시작점 500m → 내 위치 기준, 남은 거리 'OO m' 는 GPS 기준", !!sel1 && sel1.homeBased === false &&
+          D1 > 450 && $("gp-sub").textContent.includes(`${Math.round(D1)} m`) && !/집 출발 기준/.test($("gp-sub").textContent),
+          (sel1 && sel1.homeBased) + " / " + D1 + " / " + $("gp-sub").textContent);
+        const dl = AS.lines[sel1.route.id].dash.getLatLngs();
+        check("안내 지도: 내 위치 → 경로 첫 지점 점선 (집 연결선 아님)", dl.length === 2 && Math.abs(dl[0].lat - p500[0]) < 1e-6 &&
+          Math.abs(dl[0].lng - p500[1]) < 1e-6 && !Object.values(AS.lines).some((l) => l.leg.getLatLngs().length), JSON.stringify(dl));
+        // GPS 를 잃음 → 마지막 계산 유지 + "위치 찾는 중" 작게
+        T.setPos(p500[0], p500[1], 900);
+        await sleep(1500);
+        check("안내 중 GPS 를 잃음 → 마지막 계산 유지(내 위치 기준) + '위치 찾는 중' 작게", AS.lastSel.homeBased === false &&
+          Math.round(AS.lastSel.rem.distanceToNext) === Math.round(D1) && !!$("gp-sub").querySelector(".gp-lost") &&
+          /위치 찾는 중/.test($("gp-sub").textContent), $("gp-sub").textContent);
+
+        // 안내 시작 때 GPS 없음 → 집 출발 기준 → GPS 잡힘 → 내 위치 기준 + 지도를 내 위치로 (zoom 18)
+        await toResults();
+        T.setPos(p500[0], p500[1], 900);
+        await sleep(1200);
+        await startGuide();
+        const homeFirst = AS.lastSel.homeBased === true && /위치 찾는 중/.test($("gp-sub").textContent);
+        const zoomBefore = AS.map.getZoom();
+        T.setPos(p500[0], p500[1], 8);
+        await sleep(1600);
+        const c = AS.map.getCenter();
+        check("안내 시작 때 GPS 없음 → 집 출발 기준 → GPS 잡힘 → 내 위치 기준 + 지도를 내 위치로 맞춤(zoom 18)",
+          homeFirst && AS.lastSel.homeBased === false && AS.map.getZoom() === 18 &&
+          GC.haversineMeters(c.lat, c.lng, p500[0], p500[1]) < 15 && $("gp-sub").textContent.includes(" m"),
+          homeFirst + " / zoom " + zoomBefore + "→" + AS.map.getZoom() + " / " + Math.round(GC.haversineMeters(c.lat, c.lng, p500[0], p500[1])) + "m");
+
+        // 시작점 3km → 집 출발 기준 + "경로에서 3.0km 떨어져 있어요"
+        // (안내할 경로가 정해진 뒤 그 경로 첫 지점에서 3km)
+        await toResults();
+        T.setPos(p500[0], p500[1], 900);
+        await sleep(1200);
+        await startGuide();
+        const st3 = AS.lastSel.route.path[0];
+        T.setPos(st3[0] + dLat(3000), st3[1], 8);
+        await sleep(1600);
+        check("안내 중 시작점 3km → 집 출발 기준 + '경로에서 3.0km 떨어져 있어요 · 가까이 가면 내 위치로 안내해요'",
+          AS.lastSel.homeBased === true && $("gp-sub").textContent === "경로에서 3.0km 떨어져 있어요 · 가까이 가면 내 위치로 안내해요",
+          $("gp-sub").textContent);
+        $("btn-guide-stop").click();
+      }
     } catch (e) {
       check("테스트 실행 중 오류", false, e && e.stack ? e.stack : String(e));
     } finally {

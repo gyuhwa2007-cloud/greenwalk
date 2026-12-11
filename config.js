@@ -235,6 +235,7 @@ window.GREENWALK_CONFIG = {
 
   SAFETY_MARGIN_SEC: 5,          // 건널 수 있음 = 남은 초록 ≥ 길이 ÷ 평소 속도 + 이 값
   GPS_DISTANCE_FACTOR: 1.2,      // GPS 직선거리 보정
+  GPS_GUIDE_ACCURACY_M: 100,     // 안내 모드에서는 GPS 정확도가 이 안이면 내 위치 기준 (경로 카드 화면은 60m)
   GPS_MAX_FROM_START_M: 1500,    // GPS 위치가 경로 첫 지점에서 이보다 멀면 GPS 거리 대신 config 거리("집 출발 기준")
   GUIDE_START_M_DEFAULT: 100,    // 안내 시작 거리 기본값 (설정에서 바꿀 수 있음)
   POLL_INTERVAL_MS: 10000,        // 실시간 신호 요청 간격 (그 사이에는 1초씩 줄여 표시)

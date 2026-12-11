@@ -546,6 +546,17 @@
       check("GPS 1.5km: 첫 지점에서 1.4km → GPS 거리 사용", C.gpsNearRoute(path, { lat: 37.54949 + dLat(1400), lon: 126.83625 }, 1500));
       check("GPS 1.5km: 1.6km → GPS 안 씀(config 거리), GPS 없음 → 안 씀",
         !C.gpsNearRoute(path, { lat: 37.54949 + dLat(1600), lon: 126.83625 }, 1500) && !C.gpsNearRoute(path, null, 1500));
+      // 내 위치 기준 판단 + 이유 (설정 "내 위치" 줄): 정확도 기준은 화면마다 다름 (경로 카드 60m, 안내 100m)
+      const t0 = 1e12, at = (m, acc, t) => ({ lat: 37.54949 + dLat(m), lon: 126.83625, acc, t: t === undefined ? t0 : t });
+      const gb = (pos, accM, now) => C.gpsBasis(pos, now || t0, path, { accM, staleMs: 30000, maxM: 1500 });
+      const b80 = gb(at(500, 80), 60), g80 = gb(at(500, 80), 100);
+      check("내 위치 기준: 정확도 80m · 시작점 500m → 경로 카드(60m)는 'accuracy', 안내(100m)는 'ok'",
+        b80.reason === "accuracy" && !b80.usable && b80.acc === 80 && Math.abs(b80.distM - 500) <= 2 && g80.reason === "ok" && g80.usable, J([b80, g80]));
+      check("내 위치 기준: 1.6km → 'far'(위치는 씀), 위치 없음 → 'none', 31초 전 위치 → 'stale'",
+        gb(at(1600, 10), 60).reason === "far" && gb(at(1600, 10), 60).usable && gb(null, 60).reason === "none" &&
+        gb(at(500, 10, t0 - 31000), 60).reason === "stale" && gb(at(500, 10, t0 - 31000), 60).ageS === 31);
+      check("멀 때 안내 문구: '경로에서 3.0km 떨어져 있어요 · 가까이 가면 내 위치로 안내해요'",
+        C.farText(3000) === "경로에서 3.0km 떨어져 있어요 · 가까이 가면 내 위치로 안내해요" && C.farText(1549) === "경로에서 1.5km 떨어져 있어요 · 가까이 가면 내 위치로 안내해요");
       const rt = { id: "H", name: "경로 H", path, segments: [
         { type: "walk", label: "출발", distance_m: 600 }, { type: "crosswalk", key: "k", crosswalk_id: 1, direction: "X", length_m: 10, lat: 37.54949, lon: 126.8363 },
         { type: "walk", label: "→교회", distance_m: 100 }] };

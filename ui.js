@@ -28,7 +28,7 @@
   const LEG_RETRY_PER_DAY = 3;
   const NOMINATIM_URL = "https://nominatim.openstreetmap.org/search?format=json&countrycodes=kr&limit=1&q=";
   const GPS_MAX_ACCURACY_M = 30;   // 측정·건넘 판단에 쓰는 최소 정확도
-  const GPS_USE_ACCURACY_M = 60;   // 남은 거리 계산에 쓰는 최소 정확도
+  const GPS_USE_ACCURACY_M = 60;   // 남은 거리 계산에 쓰는 최소 정확도 (경로 카드 화면. 안내 모드는 CFG.GPS_GUIDE_ACCURACY_M)
   const GPS_STALE_MS = 30000;
   const GPS_MIN_STEP_M = 5;
   const GPS_MIN_SEC = 20;
@@ -223,7 +223,7 @@
   // ───────────────────────── 화면 전환 ─────────────────────────
   function show(screen) {
     for (const n of ["cover", "loading", "main", "settings"]) $("screen-" + n).hidden = screen !== n;
-    if (screen === "settings") renderSettings();
+    if (screen === "settings") { renderSettings(); renderGpsInfo(); }
     if (screen === "cover") renderCover();
     if (screen !== "settings") closeSheet();
     if (screen === "main") {
@@ -666,10 +666,40 @@
       }
     }
   }
-  /** 계산에 쓸 수 있는 GPS 위치 (정확도 60m 이내, 30초 이내) */
+  /** 위치 정확도 기준: 경로 카드 화면 60m, 안내 모드 100m */
+  const posAccLimit = () => (S.phase === "guide" ? CFG.GPS_GUIDE_ACCURACY_M || 100 : GPS_USE_ACCURACY_M);
+  /** 계산에 쓸 수 있는 GPS 위치 (정확도 기준 이내, 30초 이내) */
   function usablePos() {
     const p = S.pos;
-    return p && p.acc <= GPS_USE_ACCURACY_M && Date.now() - p.t < GPS_STALE_MS ? p : null;
+    return p && p.acc <= posAccLimit() && Date.now() - p.t < GPS_STALE_MS ? p : null;
+  }
+  /**
+   * 계산·지도에 쓰는 위치. 안내 모드에서 GPS 를 잃으면 마지막 위치로 계산을 유지 (S.gpsLost → "위치 찾는 중" 작게)
+   */
+  function calcPos() {
+    const p = usablePos();
+    if (S.phase !== "guide") { S.gpsLost = false; return p; }
+    if (p) { S.guideLastPos = p; S.gpsLost = false; return p; }
+    S.gpsLost = !!S.guideLastPos;
+    return S.guideLastPos || null;
+  }
+  /** 설정 "내 위치": GPS 정확도 · 시작점까지 거리 + 내 위치 기준이 아닌 이유 한 줄 */
+  function renderGpsInfo() {
+    const path = (S.lastSel && S.lastSel.route.path) ||
+      ROUTES.map((r) => r.path).sort((a, b) => (S.pos ? C.haversineMeters(S.pos.lat, S.pos.lon, a[0][0], a[0][1]) -
+        C.haversineMeters(S.pos.lat, S.pos.lon, b[0][0], b[0][1]) : 0))[0];
+    const lim = posAccLimit();
+    const b = C.gpsBasis(S.pos, Date.now(), path, { accM: lim, staleMs: GPS_STALE_MS, maxM: CFG.GPS_MAX_FROM_START_M });
+    setText($("v-gps"), b.reason === "none" ? "GPS 정확도 - · 시작점까지 -"
+      : `GPS 정확도 ${b.acc}m · 시작점까지 ${b.distM}m`);
+    const km = (CFG.GPS_MAX_FROM_START_M / 1000).toFixed(1);
+    setText($("v-gps-why"), {
+      none: S.gpsError ? "위치 권한 없음 → 집 출발 기준" : "위치 없음 → 집 출발 기준",
+      accuracy: `정확도 ${lim}m 초과 → 집 출발 기준`,
+      stale: `${b.ageS}초째 새 위치 없음 → 집 출발 기준`,
+      far: `시작점 ${km}km 초과 → 집 출발 기준`,
+      ok: "내 위치 기준",
+    }[b.reason]);
   }
   /** GPS 위치가 이 경로 첫 지점 1.5km 안인지 (아니면 config 거리 = "집 출발 기준") */
   const nearRoute = (path, pos) => C.gpsNearRoute(path, pos, CFG.GPS_MAX_FROM_START_M);
@@ -695,7 +725,7 @@
 
   // ───────────────────────── 계산 + 그리기 (1초마다) ─────────────────────────
   function computeAll(nowSod, M, sp) {
-    const pos = usablePos();
+    const pos = calcPos();
     const opts = { marginSec: CFG.SAFETY_MARGIN_SEC, modelFor: M.modelFor };
     return C.sortResults(ROUTES.map((route) => {
       // GPS 위치가 경로 첫 지점에서 1.5km 넘게 떨어져 있으면 GPS 거리 대신 config 거리 (집 출발 기준)
@@ -708,6 +738,7 @@
       r.rem = rem;
       r.homeBased = !near;
       r.gpsFar = !!pos && !near;
+      r.farM = r.gpsFar ? C.haversineMeters(pos.lat, pos.lon, route.path[0][0], route.path[0][1]) : null;
       return r;
     }));
   }
@@ -737,7 +768,7 @@
     }
     if (D == null) {
       return { kind: "nogps", tone: "gray", text: "평소 속도로 출발하세요",
-        sub: route.gpsFar ? "집 출발 기준" : S.gpsError ? "위치 권한 없음" : "위치 찾는 중" };
+        sub: route.gpsFar ? C.farText(route.farM) : S.gpsError ? "위치 권한 없음" : "위치 찾는 중" };
     }
     const sub = `${next.short} · ${Math.round(D)} m`;
     if (D > loadGuideM()) return { kind: "far", tone: "gray", text: "평소처럼 걸어가세요", sub };
@@ -752,6 +783,7 @@
 
   function tick() {
     updateQuotaUi();
+    if (!$("screen-settings").hidden) renderGpsInfo();
     if (!S.table || $("screen-main").hidden || (S.phase !== "results" && S.phase !== "guide")) return;
     const { nowMs, nowSod } = clockNow();
     const M = A.signalModels(nowMs, nowSod);
@@ -782,6 +814,16 @@
     const sel = results.find((r) => r.ok && r.route.id === selId) || null;
     S.lastSel = sel;
     S.results = results;
+    // 안내 중 집 출발 기준 → 내 위치 기준으로 바뀌는 순간(GPS 잡힘·1.5km 안으로 들어옴): 지도를 내 위치로 한 번 맞춤
+    if (S.phase === "guide" && sel) {
+      const basis = sel.homeBased ? "home" : "gps";
+      const p = calcPos();
+      if (S.guideBasis === "home" && basis === "gps") {
+        S.guide = null; // 붙잡아 둔 "위치 찾는 중" 안내를 바로 내 위치 안내로
+        if (p && S.map) S.map.setView([p.lat, p.lon], 18);
+      }
+      S.guideBasis = basis;
+    }
     // 안내 모드에서만: 다음 횡단보도 교차로 하나를 10초(검증되면 60초)마다
     S.poll.ids = S.phase === "guide" ? C.signalIdsToPoll(results, sel, true) : [];
     A.maybePoll();
@@ -874,8 +916,10 @@
     $("guide-bottom").hidden = !guide;
     S.guide = null;
     S.guideKey = "";
+    S.guideLastPos = null;
+    S.guideBasis = null;
     tick();
-    const p = usablePos();
+    const p = calcPos();
     if (guide && p && S.map && !(S.lastSel && S.lastSel.homeBased)) S.map.setView([p.lat, p.lon], 18);
     else setTimeout(fitSelected, 50);
   }
@@ -892,6 +936,9 @@
     if ("speechSynthesis" in window) window.speechSynthesis.cancel();
     S.mode = "browse";
     S.phase = "cover";
+    S.guideLastPos = null;
+    S.guideBasis = null;
+    S.gpsLost = false;
     S.poll.ids = [];
     S.poll.nextDue = {};
     S.liveFailed = false;
@@ -997,7 +1044,9 @@
     $("gp-text").className = "gp-text " + (g.kind === "faster" ? "faster" : g.kind === "slower" ? "slower" : "");
     setText($("gp-text"), g.text);
     setHtml($("gp-signal"), next ? A.pillHtml(A.signalNow(CFG.crosswalks[next.key], nowSod, M), "pill big", "span") : "");
-    setHtml($("gp-sub"), g.sub ? `${A.ICON_WALKER}<span>${esc(g.sub)}</span>` : "");
+    // GPS 를 잃으면 마지막 계산 유지 + "위치 찾는 중" 작게
+    const lost = S.gpsLost && g.kind !== "nogps" ? '<small class="gp-lost">위치 찾는 중</small>' : "";
+    setHtml($("gp-sub"), g.sub || lost ? `${A.ICON_WALKER}<span>${esc(g.sub || "")}</span>${lost}` : "");
   }
 
   $("btn-locate").addEventListener("click", () => {
@@ -1009,7 +1058,7 @@
   // map.js · poll.js 에서 쓰는 것
   Object.assign(A, {
     C, CFG, S, $, esc, showMsg, ROUTES, CW_KEYS,
-    loadCode, loadHome, loadRecord, homeLeg, clockNow, usablePos, nearRoute, selectRoute,
+    loadCode, loadHome, loadRecord, homeLeg, clockNow, usablePos, calcPos, nearRoute, selectRoute,
   });
 
   // ───────────────────────── 시작 (map.js · poll.js 를 다 읽은 뒤) ─────────────────────────

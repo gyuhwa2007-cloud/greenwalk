@@ -37,6 +37,30 @@
   }
 
   /**
+   * 내 위치 기준으로 계산할 수 있는지와 그 이유 (설정 "내 위치" 줄, 안내 문구)
+   * pos: {lat, lon, acc, t} 또는 null, o: {accM 정확도 기준, staleMs, maxM 시작점 거리 기준}
+   * reason: "none"(위치 없음) / "accuracy"(정확도 기준 초과) / "stale"(새 위치 없음) / "far"(시작점에서 maxM 초과) / "ok"
+   * @returns {{acc, distM, ageS, reason, usable}}  usable = 위치를 쓸 수 있음(far 포함), 내 위치 기준은 reason === "ok"
+   */
+  function gpsBasis(pos, nowMs, path, o) {
+    const has = !!pos && Number.isFinite(pos.lat) && Number.isFinite(pos.lon);
+    const acc = has && Number.isFinite(pos.acc) ? Math.round(pos.acc) : null;
+    const distM = has && Array.isArray(path) && path.length
+      ? Math.round(haversineMeters(pos.lat, pos.lon, path[0][0], path[0][1])) : null;
+    const ageS = has && Number.isFinite(pos.t) ? Math.max(0, Math.round((nowMs - pos.t) / 1000)) : null;
+    let reason = "ok";
+    if (!has) reason = "none";
+    else if (!(pos.acc <= o.accM)) reason = "accuracy";
+    else if (!(nowMs - pos.t < o.staleMs)) reason = "stale";
+    else if (!(distM <= o.maxM)) reason = "far";
+    return { acc, distM, ageS, reason, usable: reason === "ok" || reason === "far" };
+  }
+  /** 시작점에서 멀 때 안내 문구: "경로에서 3.0km 떨어져 있어요 · 가까이 가면 내 위치로 안내해요" */
+  function farText(distM) {
+    return `경로에서 ${(Math.max(0, distM) / 1000).toFixed(1)}km 떨어져 있어요 · 가까이 가면 내 위치로 안내해요`;
+  }
+
+  /**
    * 지도에 그릴 선: GPS 위치가 경로 선에서 onPathM(기본 30m) 안이면 가장 가까운 점부터 실선,
    * 멀면 경로 전체를 실선으로 그리고 "현재 위치 → 첫 지점"을 점선으로.
    * path: [[lat, lon], ...], pos: {lat, lon} 또는 null
@@ -321,7 +345,7 @@
 
   Object.assign(C, {
     cleanHome, dashOrigin, cleanLeg, legKey, sameHome, osrmFootUrl, parseOsrmLine, legsToFetch, legsRetryAllowed, addRecordPoint, recordToRoute, isArrived,
-    haversineMeters, gpsNearRoute, pathFromPosition, updateCrossingTrack,
+    haversineMeters, gpsNearRoute, gpsBasis, farText, pathFromPosition, updateCrossingTrack,
     pruneSamples, isStationary, rectsOverlap, placeBubbles,
   });
 })(typeof window !== "undefined" ? window : globalThis);

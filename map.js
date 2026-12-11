@@ -149,7 +149,7 @@
     if (!r || !r.path) return;
     // 출발하기 뒤(안내 모드 아님): 집 → 시작점(골목길·기록)까지 포함해 집 → 교회 전체가 보이게
     const pts = (S.mode !== "guide" ? homePrefix(r) || [] : []).concat(r.path);
-    const p = A.usablePos();
+    const p = A.calcPos();
     if (p && A.nearRoute(r.path, p)) pts.push([p.lat, p.lon]);
     const sheet = S.mode === "guide" ? $("guide-bottom") : $("sheet");
     const bottom = sheet && !sheet.hidden ? sheet.offsetHeight : 90;
@@ -346,7 +346,7 @@
         if (pts.length >= 2) return pts;
       }
     }
-    const pos = A.usablePos();
+    const pos = A.calcPos();
     const origin = C.dashOrigin(A.loadHome(), pos, r.path, CFG.GPS_MAX_FROM_START_M);
     const leg = origin && origin.from === "home" ? A.homeLeg(r.path[0]) : null;
     if (leg) leg.osrm = true; // 출처 표기 "경로: OSRM / FOSSGIS" 는 골목길 선을 그릴 때만
@@ -356,7 +356,7 @@
   /** 경로 선·말풍선 그리기: 선택한 경로만 강조, 안내 모드에서는 선택한 경로만 */
   function drawRoutes(results, bestId, selId) {
     if (!S.map) return;
-    const pos = A.usablePos();
+    const pos = A.calcPos();
     const home = A.loadHome();
     drawHome(selId);
     S.arrowPath = [];
@@ -382,7 +382,9 @@
       const prefix = usable && !onPath ? homePrefix(r, { sel }) : null;
       if (prefix && prefix.osrm) osrm = true;
       L1.leg.setLatLngs(!sel && prefix ? prefix : []).addTo(S.map);
-      L1.dash.setLatLngs(o && !prefix ? [[o.lat, o.lon], r.path[0]] : []).addTo(S.map);
+      // 안내 모드 + 내 위치 기준인데 아직 경로 위가 아님: 내 위치 → 경로 첫 지점 점선 (집 연결선은 아님)
+      const meDash = sel && S.mode === "guide" && near && geo.dashed ? geo.dashed : null;
+      L1.dash.setLatLngs(o && !prefix ? [[o.lat, o.lon], r.path[0]] : meDash || []).addTo(S.map);
       if (sel) {
         const full = prefix ? prefix.concat(geo.solid) : geo.solid;
         L1.outline.setLatLngs(full).addTo(S.map);
