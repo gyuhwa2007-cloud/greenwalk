@@ -784,7 +784,8 @@
         /bubblingMouseEvents: false/.test(a) && /function setMode\(mode\) \{\s*S\.mode = mode;\s*setMapOnly\(false\);/.test(a) &&
         !/home-map[\s\S]{0,300}onMapTap/.test(a));
       check("지도 출처: '경로: OSRM / FOSSGIS' 는 골목길 선(OSRM)을 그릴 때만 (#map-credit)",
-        /id="map-credit"[^>]*hidden>경로: <a [^>]*>OSRM \/ FOSSGIS<\/a>/.test(h) && /credit\.hidden = !osrm/.test(a) &&
+        /id="map-credit"[^>]*hidden>경로: OSRM \/ FOSSGIS<\/div>/.test(h) && /setCredit\(osrm\);/.test(a) &&
+        /<li>골목길 경로: OSRM \/ FOSSGIS \(routing\.openstreetmap\.de\)<\/li>/.test(h) && /addAttribution\(OSRM_CREDIT\)/.test(a) &&
         /if \(leg\) leg\.osrm = true/.test(a) && !/addAttribution\('경로/.test(a));
       // 카카오맵 (안 되면 Leaflet 으로 대체)
       check("카카오맵: config 에 공개용 JavaScript 키 + 3초 제한", /^[0-9a-f]{32}$/.test(CFG.KAKAO_JS_KEY) && CFG.KAKAO_TIMEOUT_MS === 3000);

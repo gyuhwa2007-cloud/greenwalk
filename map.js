@@ -115,7 +115,7 @@
     }).on("click", () => {}).addTo(map);
     // 집 아이콘·걸은 길 (drawHome 이 채움)
     S.homeLayer = L.layerGroup().addTo(map);
-    map.on("zoomend", () => { layoutBubbles(); drawArrows(); });
+    map.on("zoomend", () => { layoutBubbles(); drawArrows(); setTimeout(placeCredit, 60); });
     // 지도 빈 곳을 짧게 한 번 누름 (끌기·두 손가락 확대 뒤에는 click 이 오지 않음, 선·말풍선·알약은 지도까지 안 옴)
     //  두 번 빠르게 누르기(확대)는 숨기기로 치지 않음 → 0.25초 기다렸다가 판단
     let tapTimer = null;
@@ -147,13 +147,18 @@
     if (!S.map) return;
     const r = ROUTES.find((x) => x.id === id);
     if (!r || !r.path) return;
-    // 출발하기 뒤(안내 모드 아님): 집 → 시작점(골목길·기록)까지 포함해 집 → 교회 전체가 보이게
-    const pts = (S.mode !== "guide" ? homePrefix(r) || [] : []).concat(r.path);
+    // 출발하기 뒤 / 안내 중 집 출발 기준: 집 → 시작점(골목길·기록, 없으면 집)까지 포함해 집 → 교회 전체가 보이게
+    const homeMode = S.mode !== "guide" || guideHomeBased(r.id);
+    const home = A.loadHome();
+    const pre = homeMode ? homePrefix(r) || (S.mode === "guide" && home ? [[home.lat, home.lon]] : []) : [];
+    const pts = pre.concat(r.path);
     const p = A.calcPos();
     if (p && A.nearRoute(r.path, p)) pts.push([p.lat, p.lon]);
     const sheet = S.mode === "guide" ? $("guide-bottom") : $("sheet");
     const bottom = sheet && !sheet.hidden ? sheet.offsetHeight : 90;
-    const top = S.mode === "guide" ? ($("guide-panel").offsetHeight || 140) + 70 : 60;
+    // 안내 모드: 위쪽 안내 패널이 가리는 만큼(패널 아래 끝 + 여유) 위 여백
+    const gp = $("guide-panel");
+    const top = S.mode === "guide" ? Math.round((gp && !gp.hidden ? gp.getBoundingClientRect().bottom : 160) + 24) : 60;
     S.map.fitBounds(pts, { paddingTopLeft: [40, top], paddingBottomRight: [70, bottom + 30], maxZoom: 18 });
   }
 
@@ -338,7 +343,9 @@
    */
   function homePrefix(r, opts) {
     const o = opts || {};
-    if (S.mode === "guide" || !r || !r.path || !r.path.length) return null;
+    if (!r || !r.path || !r.path.length) return null;
+    // 안내 모드에서는 선택한 경로가 집 출발 기준(멀리 있거나 GPS 없음)일 때만 (내 위치 기준이면 집 연결선 없음)
+    if (S.mode === "guide" && !guideHomeBased(r.id)) return null;
     if (o.sel !== false) {
       const rec = A.loadRecord();
       if (rec.length >= 2) {
@@ -351,6 +358,39 @@
     const leg = origin && origin.from === "home" ? A.homeLeg(r.path[0]) : null;
     if (leg) leg.osrm = true; // 출처 표기 "경로: OSRM / FOSSGIS" 는 골목길 선을 그릴 때만
     return leg;
+  }
+
+  /** 안내 모드에서 이 경로가 선택돼 있고 집 출발 기준으로 계산 중인지 */
+  function guideHomeBased(id) {
+    const sel = S.lastSel;
+    return S.mode === "guide" && !!sel && sel.route.id === id && !!sel.homeBased;
+  }
+
+  /** "경로: OSRM / FOSSGIS" 출처: 골목길 선을 그릴 때만. 카카오 = 왼쪽 아래 로고 옆 회색 글자, Leaflet = 출처 표기 줄 안 */
+  const OSRM_CREDIT = '<span class="osrm-credit">경로: OSRM / FOSSGIS</span>';
+  function setCredit(on) {
+    const el = $("map-credit");
+    if (S.mapEngine === "leaflet") {
+      if (el) el.hidden = true;
+      if (S.creditOn !== on) {
+        if (on) S.map.attributionControl.addAttribution(OSRM_CREDIT);
+        else S.map.attributionControl.removeAttribution(OSRM_CREDIT);
+      }
+    } else if (el) {
+      el.hidden = !on;
+      if (on) placeCredit();
+    }
+    S.creditOn = on;
+  }
+  /** 카카오 로고(축척 막대 옆, 확대 단계마다 자리가 바뀜) 바로 오른쪽에 붙임 */
+  function placeCredit() {
+    const el = $("map-credit");
+    if (!el || el.hidden || S.mapEngine !== "kakao") return;
+    const logo = $("map").querySelector('img[src*="m_bi"]');
+    const mr = $("map").getBoundingClientRect();
+    const r = logo ? logo.getBoundingClientRect() : null;
+    el.style.left = (r && r.width ? Math.round(r.right - mr.left + 5) : 144) + "px";
+    el.style.bottom = (r && r.width ? Math.round(mr.bottom - r.bottom) : 8) + "px";
   }
 
   /** 경로 선·말풍선 그리기: 선택한 경로만 강조, 안내 모드에서는 선택한 경로만 */
@@ -377,13 +417,15 @@
       //  선택한 경로: 그 선을 경로 선 앞에 붙여 집 → 교회 전부 파란 실선(흰 테두리) + 화살표
       //  선택 안 된 경로: 골목길만 연한 회색 (기록은 선택한 경로에만)
       const onPath = sel && geo.dashed === null && near;
-      const o = usable && S.mode !== "guide" && !onPath
+      // 안내 모드에서는 선택한 경로가 집 출발 기준일 때만 집 연결선 (경로 카드 화면과 같은 규칙)
+      const homeMode = S.mode !== "guide" || (sel && !!res.homeBased);
+      const o = usable && homeMode && !onPath
         ? C.dashOrigin(home, pos, r.path, CFG.GPS_MAX_FROM_START_M) : null;
       const prefix = usable && !onPath ? homePrefix(r, { sel }) : null;
       if (prefix && prefix.osrm) osrm = true;
       L1.leg.setLatLngs(!sel && prefix ? prefix : []).addTo(S.map);
       // 안내 모드 + 내 위치 기준인데 아직 경로 위가 아님: 내 위치 → 경로 첫 지점 점선 (집 연결선은 아님)
-      const meDash = sel && S.mode === "guide" && near && geo.dashed ? geo.dashed : null;
+      const meDash = sel && S.mode === "guide" && !homeMode && near && geo.dashed ? geo.dashed : null;
       L1.dash.setLatLngs(o && !prefix ? [[o.lat, o.lon], r.path[0]] : meDash || []).addTo(S.map);
       if (sel) {
         const full = prefix ? prefix.concat(geo.solid) : geo.solid;
@@ -404,8 +446,7 @@
       L1.shown = true;
       if (!S.map.hasLayer(L1.bubble)) L1.bubble.addTo(S.map);
     }
-    const credit = $("map-credit");
-    if (credit) credit.hidden = !osrm;
+    setCredit(osrm);
     layoutBubbles();
     drawArrows();
   }
