@@ -687,33 +687,45 @@
         C.legsRetryAllowed(null, "2026-12-10", 3) && C.legsRetryAllowed({ date: "2026-12-10", count: 2 }, "2026-12-10", 3) &&
         !C.legsRetryAllowed({ date: "2026-12-10", count: 3 }, "2026-12-10", 3) && C.legsRetryAllowed({ date: "2026-12-09", count: 3 }, "2026-12-10", 3));
 
-      // 골목길 선 정리: 강서로 서쪽 인도선(LON_W) 동쪽(차도 안)으로 들어간 부분 자르기
+      // 골목길 선 정리: 강서로 서쪽 인도선(config POINTS 를 이은 선) 동쪽(차도 안)으로 들어간 부분 자르기
       {
-        const LW = CFG.GANGSEO_LON_W;
+        const SW = CFG.GANGSEO_SIDEWALK_W;
         const rts0 = C.resolveRoutes(CFG);
         const st = rts0.find((r) => r.id === "A").path[0];   // ③ 서쪽 끝 (인도선 위)
+        const LW = C.sidewalkLonAt(SW, st[0]);              // 시작점 위도에서 인도선 경도
+        const westOf = (q) => q[1] <= C.sidewalkLonAt(SW, q[0]) + 1e-9;
         const dLon = (m) => m / (111320 * Math.cos(st[0] * Math.PI / 180));
         const dLat = (m) => m / 111320;
         // 집(서쪽 400m) → 골목 → 강서로 차도 가운데(동쪽 12m)로 들어갔다가 → 꺾여 시작점으로
         const raw = [[st[0] + dLat(300), LW - dLon(400)], [st[0] + dLat(120), LW - dLon(150)], [st[0] + dLat(40), LW - dLon(20)],
           [st[0] + dLat(35), LW + dLon(12)], [st[0] + dLat(-5), LW + dLon(12)], [st[0] + dLat(-3), LW + dLon(2)], st];
-        const cl = C.cleanLeg(raw, st, LW);
-        check("골목길 정리: 모든 점이 강서로 서쪽 인도선(LON_W) 서쪽(같거나), 마지막 점 = 시작점",
-          cl.every((q) => q[1] <= LW + 1e-9) && J(cl[cl.length - 1]) === J(st) && J(cl[0]) === J(raw[0]), J(cl));
+        const cl = C.cleanLeg(raw, st, SW);
+        check("골목길 정리: 모든 점이 강서로 서쪽 인도선(점들을 이은 선) 서쪽(같거나), 마지막 점 = 시작점",
+          cl.every(westOf) && J(cl[cl.length - 1]) === J(st) && J(cl[0]) === J(raw[0]), J(cl));
         check("골목길 정리: 인도선에 처음 닿는 곳에서 끊고 인도선을 따라 시작점으로 (차도 안 점 없음)",
-          cl.length === 5 && cl[3][1] === LW && near(cl[3][0], st[0] + dLat(40) - (dLat(5) * 20 / 32), 2e-6), J(cl));
+          cl.length === 5 && near(cl[3][1], C.sidewalkLonAt(SW, cl[3][0]), 1e-9) && near(cl[3][0], st[0] + dLat(40) - (dLat(5) * 20 / 32), 2e-6), J(cl));
+        // 멀리(② 북쪽)에서 인도선에 닿으면: 인도선 점(②W)을 따라 시작점(③W)까지
+        const p2 = CFG.POINTS["②W"];
+        const rawFar = [[p2[0] + dLat(60), p2[1] - dLon(300)], [p2[0] + dLat(30), p2[1] - dLon(10)], [p2[0] + dLat(25), p2[1] + dLon(15)], st];
+        const clFar = C.cleanLeg(rawFar, st, SW);
+        check("골목길 정리: 인도선이 점들을 이은 선이면 그 점들(②W)을 따라 시작점까지, 모든 점 인도선 서쪽",
+          clFar.every(westOf) && clFar.some((q) => J(q) === J(p2)) && J(clFar[clFar.length - 1]) === J(st) &&
+          clFar.slice(2).every((q, i) => q[0] <= clFar[i + 1][0] + 1e-9), J(clFar));
+        const clNum = C.cleanLeg(raw, st, LW);
+        check("골목길 정리: 경도 숫자를 주면 곧은 남북 선으로 (모든 점이 그 경도 서쪽, 마지막 = 시작점)",
+          near(C.sidewalkLonAt(126.8, 37.5), 126.8, 1e-12) && clNum.every((q) => q[1] <= LW + 1e-9) && J(clNum[clNum.length - 1]) === J(st), J(clNum));
         // 인도선에 안 닿는 선: 가장 가까워진 점에서 인도선까지 옆으로 → 시작점
         const raw2 = [[st[0] + dLat(200), LW - dLon(300)], [st[0] + dLat(50), LW - dLon(30)], [st[0] + dLat(60), LW - dLon(60)]];
-        const cl2 = C.cleanLeg(raw2, st, LW);
+        const cl2 = C.cleanLeg(raw2, st, SW);
         check("골목길 정리: 인도선에 안 닿으면 가장 가까워진 점에서 끊고 인도선 → 시작점",
-          cl2.length === 4 && cl2[2][1] === LW && J(cl2[3]) === J(st) && cl2.every((q) => q[1] <= LW + 1e-9), J(cl2));
+          cl2.length === 4 && near(cl2[2][1], C.sidewalkLonAt(SW, cl2[2][0]), 1e-9) && J(cl2[3]) === J(st) && cl2.every(westOf), J(cl2));
         // 시작점 근처 앞뒤로 겹치는 짧은 꺾임(30m 이하) 정리
         const raw3 = [[st[0] + dLat(200), LW - dLon(200)], [st[0] + dLat(20), LW - dLon(10)], [st[0] + dLat(35), LW - dLon(10)],
           [st[0] + dLat(15), LW - dLon(10)], [st[0] + dLat(10), LW]];
-        const cl3 = C.cleanLeg(raw3, st, LW);
+        const cl3 = C.cleanLeg(raw3, st, SW);
         const back = cl3.slice(1, -1).some((q, i) => q[0] > cl3[i][0] + 1e-9); // 남쪽으로 가다 북쪽으로 되돌아감
         check("골목길 정리: 앞뒤로 되돌아가는 짧은 꺾임(30m 이하) 지움", !back && J(cl3[cl3.length - 1]) === J(st), J(cl3));
-        check("골목길 정리: 집이 인도선 동쪽이면 손대지 않음", J(C.cleanLeg([[st[0], LW + 0.001], st], st, LW)) === J([[st[0], LW + 0.001], st]));
+        check("골목길 정리: 집이 인도선 동쪽이면 손대지 않음", J(C.cleanLeg([[st[0], LW + 0.001], st], st, SW)) === J([[st[0], LW + 0.001], st]));
       }
 
       // 걸은 길 기록
@@ -778,7 +790,7 @@
         !/maybePoll[\s\S]{0,40}fetchHomeLegs/.test(a));
       check("골목길: 앱을 열 때 조용히 다시 받기(하루 3번), '다시 받기' 버튼 없음, 그릴 때 정리(cleanLeg)",
         /retryHomeLegsOnOpen\(\);/.test(a) && /legsRetryAllowed\(rec, today, LEG_RETRY_PER_DAY\)/.test(a) &&
-        !/btn-legs-refetch/.test(a + h) && /C\.cleanLeg\(line, start, CFG\.GANGSEO_LON_W\)/.test(a));
+        !/btn-legs-refetch/.test(a + h) && /C\.cleanLeg\(line, start, CFG\.GANGSEO_SIDEWALK_W\)/.test(a));
       check("지도만 크게 보기: 경로 카드 화면에서만(안내 모드 끔), 빈 곳 click 만(두 번 누름·움직임 취소), 선·알약은 지도로 안 넘김",
         /if \(S\.phase !== "results" \|\| \$\("screen-main"\)\.hidden\) return;/.test(a) && /map\.on\("dblclick zoomstart movestart"/.test(a) &&
         /bubblingMouseEvents: false/.test(a) && /function setMode\(mode\) \{\s*S\.mode = mode;\s*setMapOnly\(false\);/.test(a) &&
@@ -917,36 +929,44 @@
       check("config: 횡단보도 길이", L("daiso") === 28 && L("gangseoNorth") === 28 && L("gangseoSouth") === 28 &&
         L("sideWest") === 23 && L("sideEast") === 23 && L("church915") === 25 &&
         L("myeongdeokSouth") === 28 && L("naebalsan") === 28);
-      check("config 좌표: ① 남쪽 37.55244, ② 37.55080", CFG.crosswalks.myeongdeokSouth.lat === 37.55244 &&
-        CFG.crosswalks.naebalsan.lat === 37.5508);
-      const cwc = (k) => CFG.crosswalks[k];
-      check("config 좌표: ④ 4개가 서로 다른 점 (북 37.54812 · 남 37.54780 · 서쪽 옆길 126.83618 · 동쪽 옆길 126.83653)",
-        new Set(["gangseoNorth", "gangseoSouth", "sideWest", "sideEast"].map((k) => cwc(k).lat + "," + cwc(k).lon)).size === 4 &&
-        cwc("gangseoNorth").lat === 37.54812 && cwc("gangseoSouth").lat === 37.5478 &&
-        cwc("sideWest").lon === 126.83618 && cwc("sideEast").lon === 126.83653 &&
-        cwc("sideWest").lat === 37.54796 && cwc("daiso").lat === 37.54949 && cwc("church915").lat === 37.54597);
-      check("config 좌표: 강서로 횡단보도 양 끝 = 서쪽 인도 126.83625 - 동쪽 인도 126.83647",
+      // 좌표는 전부 config.js 맨 위 POINTS(이름 붙은 점)에서 옴 — 숫자를 직접 비교하지 않고 POINTS 와 비교
+      const PT = CFG.POINTS, cwc = (k) => CFG.crosswalks[k];
+      const same = (q, name) => !!PT[name] && Math.abs(q[0] - PT[name][0]) < 1e-12 && Math.abs(q[1] - PT[name][1]) < 1e-12;
+      check("config 좌표: 예전 경도 고정 모델(GEO·LON_W) 없음, 이름 붙은 점 POINTS 가 있음",
+        typeof GEO === "undefined" && !("GANGSEO_LON_W" in CFG) && Object.keys(PT).length >= 20 &&
+        Object.values(PT).every((q) => Array.isArray(q) && q.length === 2 && q[0] > 37.54 && q[0] < 37.56 && q[1] > 126.83 && q[1] < 126.84));
+      check("config 좌표: 횡단보도 양 끝 = POINTS 의 이름, 가운데 = 양 끝의 가운데",
+        Object.values(CFG.crosswalks).every((c) => Array.isArray(c.endNames) && same(c.ends[0], c.endNames[0]) && same(c.ends[1], c.endNames[1]) &&
+          near(c.lat, (c.ends[0][0] + c.ends[1][0]) / 2, 1e-12) && near(c.lon, (c.ends[0][1] + c.ends[1][1]) / 2, 1e-12)));
+      check("config 좌표: ④ 4개가 서로 다른 점",
+        new Set(["gangseoNorth", "gangseoSouth", "sideWest", "sideEast"].map((k) => cwc(k).lat + "," + cwc(k).lon)).size === 4);
+      check("config 좌표: 강서로 횡단보도는 서쪽 끝 → 동쪽 끝 (W 이름, 경도 작은 쪽이 먼저)",
         ["daiso", "gangseoNorth", "gangseoSouth", "church915", "myeongdeokSouth", "naebalsan"].every((k) =>
-          cwc(k).ends[0][1] === 126.83625 && cwc(k).ends[1][1] === 126.83647 && cwc(k).ends[0][0] === cwc(k).lat));
-      check("config 좌표: 옆길 횡단보도는 남-북 (양 끝 경도 같음, 위도 다름)",
-        ["sideWest", "sideEast"].every((k) => cwc(k).axis === "ns" && cwc(k).ends[0][1] === cwc(k).ends[1][1] &&
-          cwc(k).ends[0][0] > cwc(k).ends[1][0]));
-      check("config: 교회는 동쪽 인도 쪽", CFG.church.lon >= 126.83647);
+          cwc(k).axis === "ew" && /W$/.test(cwc(k).endNames[0]) && /E$/.test(cwc(k).endNames[1]) && cwc(k).ends[0][1] < cwc(k).ends[1][1]));
+      check("config 좌표: 옆길 횡단보도는 남-북 (북쪽 끝 먼저)",
+        ["sideWest", "sideEast"].every((k) => cwc(k).axis === "ns" && cwc(k).ends[0][0] > cwc(k).ends[1][0]));
+      check("config: 교회 = POINTS 의 '교회', ⑤ 횡단보도 가운데보다 동쪽", same([CFG.church.lat, CFG.church.lon], "교회") &&
+        CFG.church.lon > cwc("church915").lon);
       const has = (path, pt) => path.some((p) => Math.abs(p[0] - pt[0]) < 1e-9 && Math.abs(p[1] - pt[1]) < 1e-9);
+      check("경로 선(path): POINTS 이름 순서(pathNames)로 만든 선 (VIA 중간 점 포함), 모르는 이름 없음",
+        routes.every((r) => Array.isArray(r.pathNames) && r.pathNames.every((n) => !!PT[n]) &&
+          (Object.keys(CFG.VIA).length ? r.path.length >= r.pathNames.length : r.path.length === r.pathNames.length && r.pathNames.every((n, i) => same(r.path[i], n)))));
       check("경로 선(path): 모두 강서로 서쪽 인도에서 시작해 교회에서 끝남 (집 좌표 없음)",
-        routes.every((r) => Array.isArray(r.path) && r.path.length >= 3 && r.path[0][1] === 126.83625 &&
+        routes.every((r) => r.path.length >= 3 && /W$/.test(r.pathNames[0]) && r.pathNames[r.pathNames.length - 1] === "교회" &&
           r.path[r.path.length - 1][0] === CFG.church.lat && r.path[r.path.length - 1][1] === CFG.church.lon));
-      const startOf = (id) => routes.find((r) => r.id === id).path[0].join(",");
-      check("경로 선(path): 경로마다 자기 강서로 도착 지점 (A·B·C = ③ 서쪽 끝, D = ② 서쪽 끝, E = ① 서쪽 끝)",
-        ["A", "B-1", "B-2", "C"].every((id) => startOf(id) === "37.54949,126.83625") &&
-        startOf("D") === "37.5508,126.83625" && startOf("E") === "37.55244,126.83625", ["A", "D", "E"].map(startOf).join(" | "));
+      const startOf = (id) => routes.find((r) => r.id === id).path[0];
+      check("경로 선(path): 경로마다 자기 강서로 도착 지점 (A·B·C = ③W, D = ②W, E = ①W)",
+        ["A", "B-1", "B-2", "C"].every((id) => same(startOf(id), "③W")) && same(startOf("D"), "②W") && same(startOf("E"), "①W"),
+        ["A", "D", "E"].map((id) => startOf(id).join(",")).join(" | "));
       check("경로 선(path): 건너는 횡단보도의 양 끝을 모두 지남",
         routes.every((r) => r.segments.filter((x) => x.type === "crosswalk").every((x) => has(r.path, x.ends[0]) && has(r.path, x.ends[1]))),
         routes.map((r) => r.id).join());
-      const lonsBetween = (r, lat1, lat2) => r.path.filter((p) => p[0] < lat1 && p[0] > lat2).map((p) => p[1]);
-      check("경로 선(path): C 는 ④ 아래로 서쪽 인도, A·B-1·B-2 는 동쪽 인도로 ⑤ 쪽",
-        lonsBetween(routes.find((r) => r.id === "C"), 37.5478, 37.54597).every((x) => x === 126.83625) &&
-        ["A", "B-1", "B-2", "D", "E"].every((id) => routes.find((r) => r.id === id).path.some((p) => p[0] === 37.54597 && p[1] === 126.83647)));
+      check("경로 선(path): C 는 ④ 아래로 서쪽 인도(④SW → ④남W → ⑤W), 나머지는 동쪽 인도로 ⑤E",
+        J(routes.find((r) => r.id === "C").pathNames.slice(-5)) === J(["④SW", "④남W", "⑤W", "⑤E", "교회"]) &&
+        ["A", "B-1", "B-2", "D", "E"].every((id) => { const n = routes.find((r) => r.id === id).pathNames; return n.includes("⑤E") && !n.includes("⑤W"); }));
+      check("config: 강서로 서쪽 인도선 = POINTS 의 W 점들을 이은 선 (북 → 남)",
+        CFG.SIDEWALK_W_NAMES.every((n) => !!PT[n] && /W$/.test(n)) && CFG.GANGSEO_SIDEWALK_W.length >= CFG.SIDEWALK_W_NAMES.length &&
+        CFG.GANGSEO_SIDEWALK_W.every((q, i, a) => i === 0 || q[0] <= a[i - 1][0] + 1e-9));
       check("config: GPS 거리는 경로 첫 지점 1.5km 이내만", CFG.GPS_MAX_FROM_START_M === 1500);
       check("경로 선(path): 말풍선 위치 있음", routes.every((r) => r.bubble && r.bubble.at.length === 2));
       check("config: 실시간 요청 간격 10초", CFG.POLL_INTERVAL_MS === 10000);

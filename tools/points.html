@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>GreenWalk 좌표 맞추기</title>
+  <!--
+    config.js 의 POINTS(이름 붙은 점)를 카카오맵 위에서 끌어 실제 인도·횡단보도 위치에 맞추는 페이지 (앱에는 안 들어감, 배포 안 함)
+    여는 법: 폴더에서 python -m http.server 8766 → http://localhost:8766/tools/points.html
+      (카카오 키 도메인 제한 때문에 localhost:8766 으로 열어야 함, 127.0.0.1 은 안 됨)
+    - 점을 끌면 경로 선·횡단보도·서쪽 인도선이 바로 따라 움직이고, 아래에 config.js 에 붙여 넣을 POINTS · VIA 코드가 나옴
+    - "중간 점 추가"를 켜고 휘어진 길 위를 누르면 그 두 점 사이에 중간 점이 생김 (VIA)
+    - 고친 값은 이 브라우저에 임시 저장 (새로 고침해도 남음). "config 값으로 되돌리기"로 처음부터
+  -->
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: Pretendard, -apple-system, "Malgun Gothic", sans-serif; color: #111; display: flex; height: 100vh; }
+    #map { flex: 1; min-width: 0; position: relative; background: #E5E8EB; }
+    #side { width: 380px; flex: none; overflow: auto; padding: 14px; border-left: 1px solid #E5E8EB; font-size: 14px; }
+    h1 { font-size: 18px; margin: 0 0 4px; }
+    .sub { color: #8A8F98; font-size: 12px; margin: 0 0 12px; line-height: 1.5; }
+    .row { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
+    button { font: inherit; font-size: 13px; padding: 7px 10px; border-radius: 8px; border: 1px solid #E5E8EB; background: #fff; color: #111; cursor: pointer; }
+    button.on { background: #1E6FFF; border-color: #1E6FFF; color: #fff; }
+    button.primary { background: #1E6FFF; border-color: #1E6FFF; color: #fff; font-weight: 700; }
+    button:disabled { opacity: .4; cursor: default; }
+    label.rt { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; margin-right: 8px; }
+    .sw { display: inline-block; width: 14px; height: 4px; border-radius: 2px; }
+    #sel { border: 1px solid #E5E8EB; border-radius: 10px; padding: 10px; margin: 10px 0; min-height: 44px; font-size: 13px; }
+    #sel b { font-size: 15px; }
+    #code { width: 100%; height: 300px; font: 12px/1.45 Consolas, monospace; border: 1px solid #E5E8EB; border-radius: 10px; padding: 8px; white-space: pre; }
+    #msg { color: #00A84F; font-size: 12px; min-height: 16px; }
+    #fail { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 20px; color: #4E5968; }
+    /* 지도 위 점: 크기 0 상자 안에 가운데 맞춘 동그라미 + 이름표 */
+    .pt { position: relative; width: 0; height: 0; }
+    .pt .dot { position: absolute; left: -9px; top: -9px; width: 18px; height: 18px; border-radius: 50%; background: #1E6FFF;
+      border: 3px solid #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, .35); cursor: grab; touch-action: none; }
+    .pt.via .dot { left: -7px; top: -7px; width: 14px; height: 14px; background: #8A8F98; }
+    .pt.moved .dot { background: #00A84F; }
+    .pt.sel .dot { background: #F04452; }
+    .pt .lab { position: absolute; left: 11px; top: -10px; white-space: nowrap; font-size: 11px; font-weight: 700; color: #111;
+      background: rgba(255, 255, 255, .92); border-radius: 5px; padding: 1px 4px; pointer-events: none; }
+    .pt.via .lab { font-weight: 500; color: #4E5968; }
+    .osm { width: 8px; height: 8px; margin: -4px 0 0 -4px; background: #fff; border: 2px solid #4E5968; transform: rotate(45deg); }
+    body.adding #map { cursor: crosshair; }
+  </style>
+</head>
+<body>
+  <div id="map"><div id="fail" hidden></div></div>
+  <div id="side">
+    <h1>좌표 맞추기</h1>
+    <p class="sub">점을 끌어 실제 인도·횡단보도 위치에 맞추세요. 파란 점 = config 값, 초록 = 옮긴 점, 회색 작은 점 = 중간 점,
+      회색 마름모 = OpenStreetMap 횡단보도(참고). 다 맞추면 아래 코드를 config.js 의 POINTS · VIA 자리에 붙여 넣으세요.</p>
+    <div class="row">
+      <button id="btn-type">스카이뷰</button>
+      <button id="btn-add">중간 점 추가</button>
+      <button id="btn-fit">전체 보기</button>
+      <button id="btn-reset">config 값으로 되돌리기</button>
+    </div>
+    <div id="routes"></div>
+    <div id="sel">점을 누르면 여기에 이름·좌표가 나와요.</div>
+    <div class="row"><button id="btn-copy" class="primary">코드 복사</button><span id="msg"></span></div>
+    <textarea id="code" spellcheck="false" readonly></textarea>
+  </div>
+
+  <script src="../config.js"></script>
+  <script>
+  (function () {
+    "use strict";
+    const CFG = window.GREENWALK_CONFIG;
+    const DRAFT_KEY = "greenwalkTools.points"; // 고치는 중인 값 (공개 좌표만, 이 브라우저에만)
+    const COLORS = { A: "#1E6FFF", "B-1": "#00A84F", "B-2": "#F04452", C: "#4E5968", D: "#111111", E: "#8A8F98" };
+    // OpenStreetMap 횡단보도 점 (2026-12 Overpass, 참고용)
+    const OSM_CROSSINGS = [[37.5458018, 126.8366203], [37.5459221, 126.8364365], [37.546523, 126.8363795], [37.5477678, 126.83632],
+      [37.5479698, 126.8361432], [37.54797, 126.8365307], [37.5481222, 126.83632], [37.5527086, 126.8355167],
+      [37.5527469, 126.8355871], [37.5526603, 126.8355773], [37.5528201, 126.8344538]];
+    const $ = (id) => document.getElementById(id);
+    const clone = (o) => JSON.parse(JSON.stringify(o));
+    const r7 = (x) => Math.round(x * 1e7) / 1e7;
+
+    // ── 상태: 점(POINTS)·중간 점(VIA). 처음엔 config 값, 임시 저장이 있으면 그것 ──
+    const ORIGINAL = { points: clone(CFG.POINTS), via: clone(CFG.VIA || {}) };
+    let st = ORIGINAL;
+    try {
+      const d = JSON.parse(localStorage.getItem(DRAFT_KEY) || "null");
+      if (d && d.points && d.via) st = d;
+    } catch (e) { /* 임시 저장 없음 */ }
+    st = clone(st);
+    // config 에 새로 생긴 점은 넣고, 없어진 점(중간 점 제외)은 뺌
+    for (const [k, v] of Object.entries(ORIGINAL.points)) if (!st.points[k]) st.points[k] = v;
+    const viaNames = () => new Set(Object.values(st.via).flat());
+    for (const k of Object.keys(st.points)) if (!ORIGINAL.points[k] && !viaNames().has(k)) delete st.points[k];
+    let selected = null, adding = false;
+    window.GreenWalkPoints = { state: () => st, code: () => $("code").value, map: () => map, kakao: () => K }; // 테스트용
+
+    // ── 선 만들기 (config.js 와 같은 규칙) ──
+    const viaBetween = (a, b) => st.via[a + ">" + b] || (st.via[b + ">" + a] || []).slice().reverse();
+    const expand = (names) => names.flatMap((n, i) => (i ? viaBetween(names[i - 1], n) : []).concat([n]));
+    const P = (n) => st.points[n];
+    /** 경로·인도선의 "이웃한 두 점" 목록 (중간 점을 넣을 수 있는 자리) */
+    function edges() {
+      const seen = new Map();
+      const lists = CFG.routes.filter((r) => routeOn[r.id]).map((r) => r.pathNames).concat([CFG.SIDEWALK_W_NAMES]);
+      for (const names of lists) for (let i = 1; i < names.length; i++) {
+        const a = names[i - 1], b = names[i];
+        if (!seen.has(a + ">" + b) && !seen.has(b + ">" + a)) seen.set(a + ">" + b, [a, b]);
+      }
+      return [...seen.values()];
+    }
+
+    // ── 경로 보이기 선택 ──
+    const routeOn = Object.fromEntries(CFG.routes.map((r) => [r.id, true]));
+    $("routes").innerHTML = CFG.routes.map((r) => `<label class="rt"><input type="checkbox" data-r="${r.id}" checked>` +
+      `<span class="sw" style="background:${COLORS[r.id] || "#111"}"></span>${r.id}</label>`).join("");
+    $("routes").addEventListener("change", (e) => { const id = e.target.dataset.r; if (id) { routeOn[id] = e.target.checked; drawLines(); } });
+
+    // ── 코드 ──
+    function code() {
+      const order = Object.keys(ORIGINAL.points).concat(Object.keys(st.points).filter((k) => !ORIGINAL.points[k]));
+      const pts = order.filter((k) => st.points[k]).map((k) => `  ${JSON.stringify(k)}: [${r7(st.points[k][0]).toFixed(7)}, ${r7(st.points[k][1]).toFixed(7)}],`);
+      const via = Object.entries(st.via).filter(([, v]) => v.length).map(([k, v]) => `  ${JSON.stringify(k)}: [${v.map((x) => JSON.stringify(x)).join(", ")}],`);
+      return "const POINTS = {\n" + pts.join("\n") + "\n};\n" +
+        "/* 휘어진 길 중간 점: \"앞 점>뒤 점\": [중간 점 이름, ...] (앞 점에서 뒤 점 쪽 순서, 거꾸로 지나가도 자동으로 뒤집음). tools/points.html 이 만들어 줌 */\n" +
+        "const VIA = {" + (via.length ? "\n" + via.join("\n") + "\n" : "") + "};\n";
+    }
+    function saved() {
+      $("code").value = code();
+      try { localStorage.setItem(DRAFT_KEY, JSON.stringify(st)); } catch (e) { /* 저장 공간 없음 */ }
+    }
+    const moved = (k) => ORIGINAL.points[k] && (Math.abs(ORIGINAL.points[k][0] - st.points[k][0]) > 1e-9 || Math.abs(ORIGINAL.points[k][1] - st.points[k][1]) > 1e-9);
+
+    function renderSel() {
+      if (!selected || !st.points[selected]) { $("sel").textContent = "점을 누르면 여기에 이름·좌표가 나와요."; return; }
+      const p = st.points[selected];
+      const isVia = viaNames().has(selected);
+      $("sel").innerHTML = `<b>${selected}</b> ${isVia ? "(중간 점)" : moved(selected) ? "(옮김)" : ""}<br>` +
+        `[${r7(p[0]).toFixed(7)}, ${r7(p[1]).toFixed(7)}]` +
+        (isVia ? '<div class="row"><button id="btn-del">이 중간 점 지우기</button></div>' : "") +
+        (!isVia && moved(selected) ? '<div class="row"><button id="btn-undo">이 점만 config 값으로</button></div>' : "");
+      if ($("btn-del")) $("btn-del").onclick = () => removeVia(selected);
+      if ($("btn-undo")) $("btn-undo").onclick = () => { st.points[selected] = clone(ORIGINAL.points[selected]); refresh(); };
+    }
+
+    // ── 카카오맵 ──
+    const failMsg = (t) => { $("fail").hidden = false; $("fail").textContent = t; window.__pointsReady = "fail"; };
+    if (!CFG.KAKAO_JS_KEY) { failMsg("config.js 에 KAKAO_JS_KEY 가 없어요."); return; }
+    const s = document.createElement("script");
+    s.src = "https://dapi.kakao.com/v2/maps/sdk.js?appkey=" + encodeURIComponent(CFG.KAKAO_JS_KEY) + "&autoload=false";
+    s.onerror = () => failMsg("카카오맵을 불러오지 못했어요. http://localhost:8766/tools/points.html 로 열었는지 확인해 주세요.");
+    s.onload = () => window.kakao.maps.load(start);
+    document.head.appendChild(s);
+    const timer = setTimeout(() => { if (!window.__pointsReady) failMsg("카카오맵이 뜨지 않아요 (키·도메인 확인: localhost:8766 으로 열기)."); }, 8000);
+
+    let K, map, overlays = {}, lines = [];
+    function start() {
+      clearTimeout(timer);
+      K = window.kakao.maps;
+      map = new K.Map($("map"), { center: new K.LatLng(37.5485, 126.8364), level: 3 });
+      map.addControl(new K.ZoomControl(), K.ControlPosition.RIGHT);
+      for (const q of OSM_CROSSINGS) {
+        const el = document.createElement("div");
+        el.className = "osm"; el.title = "OpenStreetMap 횡단보도";
+        new K.CustomOverlay({ map, position: new K.LatLng(q[0], q[1]), content: el, xAnchor: 0, yAnchor: 0, zIndex: 2 });
+      }
+      K.event.addListener(map, "click", (e) => { if (adding) addViaAt(e.latLng); });
+      refresh();
+      fitAll();
+      window.__pointsReady = true;
+    }
+    function fitAll() {
+      const b = new K.LatLngBounds();
+      Object.values(st.points).forEach((p) => b.extend(new K.LatLng(p[0], p[1])));
+      map.setBounds(b, 30, 30, 30, 30);
+    }
+
+    function drawLines() {
+      lines.forEach((l) => l.setMap(null));
+      lines = [];
+      const ll = (names) => expand(names).map((n) => new K.LatLng(P(n)[0], P(n)[1]));
+      // 강서로 서쪽 인도선 (골목길 선을 끊는 기준)
+      lines.push(new K.Polyline({ map, path: ll(CFG.SIDEWALK_W_NAMES), strokeWeight: 3, strokeColor: "#4E5968", strokeOpacity: 0.7, strokeStyle: "shortdash", zIndex: 1 }));
+      // 경로 선 (경로마다 색)
+      CFG.routes.forEach((r, i) => {
+        if (!routeOn[r.id]) return;
+        lines.push(new K.Polyline({ map, path: ll(r.pathNames), strokeWeight: 4, strokeColor: COLORS[r.id] || "#111", strokeOpacity: 0.75, zIndex: 3 + i }));
+      });
+      // 횡단보도 (양 끝을 굵게)
+      for (const c of Object.values(CFG.crosswalks)) {
+        lines.push(new K.Polyline({ map, path: c.endNames.map((n) => new K.LatLng(P(n)[0], P(n)[1])), strokeWeight: 9,
+          strokeColor: "#111111", strokeOpacity: 0.3, zIndex: 2 }));
+      }
+    }
+
+    function makeOverlay(name) {
+      const isVia = viaNames().has(name);
+      const el = document.createElement("div");
+      el.className = "pt" + (isVia ? " via" : "") + (moved(name) ? " moved" : "") + (selected === name ? " sel" : "");
+      el.dataset.name = name;
+      el.innerHTML = `<div class="dot"></div><span class="lab"></span>`;
+      el.querySelector(".lab").textContent = name;
+      const dot = el.querySelector(".dot");
+      // 끌기: 누르는 동안 지도 끌기를 끄고, 손가락·마우스 위치 → 위경도
+      dot.addEventListener("pointerdown", (e) => {
+        e.preventDefault(); e.stopPropagation();
+        selected = name;
+        map.setDraggable(false);
+        try { dot.setPointerCapture(e.pointerId); } catch (err) { /* 손가락·마우스 하나만 */ }
+        const move = (ev) => {
+          const r = $("map").getBoundingClientRect();
+          const c = map.getProjection().coordsFromContainerPoint(new K.Point(ev.clientX - r.left, ev.clientY - r.top));
+          st.points[name] = [r7(c.getLat()), r7(c.getLng())];
+          overlays[name].setPosition(c);
+          drawLines();
+          renderSel();
+        };
+        const up = () => {
+          dot.removeEventListener("pointermove", move);
+          dot.removeEventListener("pointerup", up);
+          dot.removeEventListener("pointercancel", up);
+          map.setDraggable(true);
+          refresh();
+        };
+        dot.addEventListener("pointermove", move);
+        dot.addEventListener("pointerup", up);
+        dot.addEventListener("pointercancel", up);
+        renderSel();
+      });
+      return new K.CustomOverlay({ map, position: new K.LatLng(P(name)[0], P(name)[1]), content: el, xAnchor: 0, yAnchor: 0,
+        zIndex: isVia ? 5 : 10, clickable: true });
+    }
+
+    function refresh() {
+      Object.values(overlays).forEach((o) => o.setMap(null));
+      overlays = {};
+      for (const name of Object.keys(st.points)) overlays[name] = makeOverlay(name);
+      drawLines();
+      renderSel();
+      saved();
+      const n = Object.keys(st.points).filter(moved).length, v = viaNames().size;
+      $("msg").textContent = `옮긴 점 ${n}개 · 중간 점 ${v}개`;
+    }
+
+    // ── 중간 점 ──
+    /** 누른 곳에서 가장 가까운 "이웃한 두 점" 사이(화면 30px 안)에 중간 점을 넣음 */
+    function addViaAt(latLng) {
+      const proj = map.getProjection();
+      const px = (n) => proj.containerPointFromCoords(new K.LatLng(P(n)[0], P(n)[1]));
+      const c = proj.containerPointFromCoords(latLng);
+      let best = null;
+      for (const [a, b] of edges()) {
+        const seq = [a].concat(viaBetween(a, b), [b]);
+        for (let i = 1; i < seq.length; i++) {
+          const p = px(seq[i - 1]), q = px(seq[i]);
+          const dx = q.x - p.x, dy = q.y - p.y, L2 = dx * dx + dy * dy || 1;
+          const t = Math.max(0, Math.min(1, ((c.x - p.x) * dx + (c.y - p.y) * dy) / L2));
+          const d = Math.hypot(p.x + dx * t - c.x, p.y + dy * t - c.y);
+          if (!best || d < best.d) best = { d, a, b, i };
+        }
+      }
+      if (!best || best.d > 30) { $("msg").textContent = "선 가까이(30px 안)를 눌러 주세요"; return; }
+      const { a, b, i } = best;
+      // 이미 "b>a" 로 저장돼 있으면 그 방향으로
+      const key = st.via[b + ">" + a] ? b + ">" + a : a + ">" + b;
+      const list = st.via[key] || [];
+      let k = 1, name;
+      do { name = `${a}-${b}·${k++}`; } while (st.points[name]);
+      const idx = key === a + ">" + b ? i - 1 : list.length - (i - 1);
+      list.splice(idx, 0, name);
+      st.via[key] = list;
+      st.points[name] = [r7(latLng.getLat()), r7(latLng.getLng())];
+      selected = name;
+      refresh();
+    }
+    function removeVia(name) {
+      for (const k of Object.keys(st.via)) {
+        st.via[k] = st.via[k].filter((x) => x !== name);
+        if (!st.via[k].length) delete st.via[k];
+      }
+      delete st.points[name];
+      selected = null;
+      refresh();
+    }
+
+    // ── 버튼 ──
+    $("btn-add").addEventListener("click", () => {
+      adding = !adding;
+      $("btn-add").classList.toggle("on", adding);
+      document.body.classList.toggle("adding", adding);
+    });
+    $("btn-type").addEventListener("click", () => {
+      const sky = $("btn-type").classList.toggle("on");
+      map.setMapTypeId(sky ? K.MapTypeId.HYBRID : K.MapTypeId.ROADMAP);
+    });
+    $("btn-fit").addEventListener("click", fitAll);
+    $("btn-reset").addEventListener("click", () => {
+      if (!confirm("옮긴 점과 중간 점을 모두 버리고 config.js 값으로 되돌릴까요?")) return;
+      st = clone(ORIGINAL);
+      selected = null;
+      refresh();
+    });
+    $("btn-copy").addEventListener("click", async () => {
+      const t = $("code").value;
+      try { await navigator.clipboard.writeText(t); }
+      catch (e) { $("code").select(); document.execCommand("copy"); }
+      $("msg").textContent = "복사했어요 · config.js 의 POINTS · VIA 자리에 붙여 넣으세요";
+    });
+    $("code").value = code();
+  })();
+  </script>
+</body>
+</html>

@@ -61,7 +61,7 @@
     const sources = { index: readText("index.html"), files: {} };
     // 이모티콘 검사할 파일 전부
     for (const f of ["index.html", "style.css", ...APP_FILES, ...CALC_FILES, "config.js", "lib/tdata.js", "api/signal.js",
-      "test.html", "test/tests.js", "test/app.html", "README.md", "analysis/README.md"]) sources.files[f] = readText(f);
+      "test.html", "test/tests.js", "test/app.html", "test/points.html", "tools/points.html", "kakao-map.js", "README.md", "analysis/README.md"]) sources.files[f] = readText(f);
     sources.app = APP_FILES.every((f) => typeof sources.files[f] === "string")
       ? APP_FILES.map((f) => sources.files[f]).join("\n") : null;
     try {

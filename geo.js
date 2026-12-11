@@ -98,8 +98,15 @@
   function updateCrossingTrack(track, cw, pos, bandM) {
     const band = bandM || 25;
     const { x, y } = localXY(pos.lat, pos.lon, cw.lat, cw.lon);
-    const along = cw.axis === "ns" ? y : x;
-    const perp = cw.axis === "ns" ? x : y;
+    // 건너는 방향: 양 끝(ends)이 있으면 그 방향(비스듬한 길도 맞음), 없으면 axis (ew = 동서, ns = 남북)
+    let ux = cw.axis === "ns" ? 0 : 1, uy = cw.axis === "ns" ? 1 : 0;
+    if (Array.isArray(cw.ends) && cw.ends.length === 2) {
+      const e0 = localXY(cw.ends[0][0], cw.ends[0][1], cw.lat, cw.lon), e1 = localXY(cw.ends[1][0], cw.ends[1][1], cw.lat, cw.lon);
+      const L = Math.hypot(e1.x - e0.x, e1.y - e0.y);
+      if (L > 1) { ux = (e1.x - e0.x) / L; uy = (e1.y - e0.y) / L; }
+    }
+    const along = x * ux + y * uy;
+    const perp = -x * uy + y * ux;
     const edge = Math.max(4, Math.min(10, (Number(cw.length_m) || 20) / 4));
     let side = 0;
     if (Math.abs(perp) <= band) side = along >= edge ? 1 : along <= -edge ? -1 : 0;
@@ -232,38 +239,72 @@
     return pts.length >= 2 ? pts : null;
   }
   /**
+   * 강서로 서쪽 인도선(점들을 이은 선, 대략 남북 방향)에서 위도 lat 일 때의 경도.
+   * 선 범위 밖이면 가장 가까운 끝 점의 경도. sidewalk 가 숫자면 그 경도의 곧은 남북 선 (예전 방식)
+   */
+  function sidewalkLonAt(sidewalk, lat) {
+    if (Number.isFinite(sidewalk)) return sidewalk;
+    const sw = sidewalk;
+    let best = null, bestD = Infinity;
+    for (let i = 0; i < sw.length - 1; i++) {
+      const a = sw[i], b = sw[i + 1];
+      const lo = Math.min(a[0], b[0]), hi = Math.max(a[0], b[0]);
+      if (lat >= lo && lat <= hi) return hi === lo ? (a[1] + b[1]) / 2 : a[1] + (b[1] - a[1]) * ((lat - a[0]) / (b[0] - a[0]));
+    }
+    for (const q of sw) { const d = Math.abs(q[0] - lat); if (d < bestD) { bestD = d; best = q; } }
+    return best ? best[1] : NaN;
+  }
+  /**
    * 골목길 선 정리 (그릴 때마다 적용, 저장된 선도 그대로 정리됨):
    * OSRM 은 끝점을 강서로 차도 가운데로 잡아 선이 차도 안으로 들어갔다 꺾이므로
-   *  1. 집(강서로 서쪽)에서 출발해 서쪽 인도선(lonW)에 처음 닿는 곳에서 끊음 (안 닿으면 가장 가까워진 점에서)
-   *  2. 거기서 인도선을 따라 경로 시작점까지 이음 → 마지막 점 = 시작점
+   *  1. 집(강서로 서쪽)에서 출발해 서쪽 인도선(점들을 이은 선)에 처음 닿는 곳에서 끊음 (안 닿으면 가장 가까워진 점에서)
+   *  2. 거기서 인도선(그 사이 점들)을 따라 경로 시작점까지 이음 → 마지막 점 = 시작점
    *  3. 앞뒤로 되돌아가는 짧은 꺾임(30m 이하)을 지움
    * 집이 인도선 동쪽이면(이 앱의 집이 아님) 손대지 않음
-   * line: [[lat, lon], ...] (집 → 시작점), start: [lat, lon]
+   * line: [[lat, lon], ...] (집 → 시작점), start: [lat, lon],
+   * sidewalk: 서쪽 인도선 [[lat, lon], ...] (config GANGSEO_SIDEWALK_W) 또는 경도 숫자
    */
-  function cleanLeg(line, start, lonW, opts) {
+  function cleanLeg(line, start, sidewalk, opts) {
     const o = opts || {};
-    const pts = (line || []).filter((q) => Array.isArray(q) && Number.isFinite(q[0]) && Number.isFinite(q[1]));
-    if (pts.length < 2 || !start || !Number.isFinite(lonW) || pts[0][1] >= lonW) return pts;
+    const ok = (q) => Array.isArray(q) && Number.isFinite(q[0]) && Number.isFinite(q[1]);
+    const pts = (line || []).filter(ok);
+    const sw = Number.isFinite(sidewalk) ? sidewalk : (Array.isArray(sidewalk) ? sidewalk.filter(ok) : []);
+    if (pts.length < 2 || !start || (!Number.isFinite(sw) && sw.length < 2)) return pts;
+    const lonAt = (lat) => sidewalkLonAt(sw, lat);
+    const east = (q) => q[1] - lonAt(q[0]); // 0 이상 = 인도선 위 또는 동쪽(차도 쪽)
+    if (east(pts[0]) >= 0) return pts;
     const out = [pts[0]];
     let cut = null;
     for (let i = 1; i < pts.length; i++) {
       const a = pts[i - 1], b = pts[i];
-      if (b[1] >= lonW) { // 인도선에 닿음 → 닿는 점에서 끊음
-        const u = (lonW - a[1]) / (b[1] - a[1]);
-        cut = [a[0] + (b[0] - a[0]) * u, lonW];
+      if (east(b) >= 0) { // 인도선에 닿음 → 닿는 점(반 나누기로 찾음)에서 끊음
+        let lo = 0, hi = 1;
+        for (let k = 0; k < 40; k++) {
+          const m = (lo + hi) / 2;
+          if (east([a[0] + (b[0] - a[0]) * m, a[1] + (b[1] - a[1]) * m]) >= 0) hi = m; else lo = m;
+        }
+        const lat = a[0] + (b[0] - a[0]) * hi;
+        cut = [lat, lonAt(lat)];
         break;
       }
       out.push(b);
     }
     if (!cut) {
-      // 안 닿으면 가장 동쪽(인도선에 가장 가까운) 점에서 끊고 인도선까지 옆으로
+      // 안 닿으면 인도선에 가장 가까워진 점에서 끊고 인도선까지 옆으로
       let k = 0;
-      for (let i = 1; i < out.length; i++) if (out[i][1] > out[k][1]) k = i;
+      for (let i = 1; i < out.length; i++) if (east(out[i]) > east(out[k])) k = i;
       out.length = k + 1;
-      cut = [out[k][0], lonW];
+      cut = [out[k][0], lonAt(out[k][0])];
     }
     out.push(cut);
-    out.push([start[0], start[1]]); // 인도선을 따라 시작점까지 (시작점은 인도선 위)
+    // 인도선을 따라 시작점까지: 끊은 곳과 시작점 사이(위도)의 인도선 점들
+    if (!Number.isFinite(sw)) {
+      const lo = Math.min(cut[0], start[0]), hi = Math.max(cut[0], start[0]);
+      const between = sw.filter((q) => q[0] > lo + 1e-7 && q[0] < hi - 1e-7)
+        .sort((p1, p2) => (cut[0] > start[0] ? p2[0] - p1[0] : p1[0] - p2[0]));
+      for (const q of between) out.push([q[0], q[1]]);
+    }
+    out.push([start[0], start[1]]); // 시작점은 인도선 위
     return removeSpikes(out, o.spikeM || 30);
   }
 
@@ -344,7 +385,7 @@
   }
 
   Object.assign(C, {
-    cleanHome, dashOrigin, cleanLeg, legKey, sameHome, osrmFootUrl, parseOsrmLine, legsToFetch, legsRetryAllowed, addRecordPoint, recordToRoute, isArrived,
+    cleanHome, dashOrigin, cleanLeg, sidewalkLonAt, legKey, sameHome, osrmFootUrl, parseOsrmLine, legsToFetch, legsRetryAllowed, addRecordPoint, recordToRoute, isArrived,
     haversineMeters, gpsNearRoute, gpsBasis, farText, pathFromPosition, updateCrossingTrack,
     pruneSamples, isStationary, rectsOverlap, placeBubbles,
   });

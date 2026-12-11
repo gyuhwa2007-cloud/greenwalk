@@ -209,7 +209,7 @@
     const st = S.legs;
     if (!st || !C.sameHome(st.home, loadHome())) return null;
     const line = st.legs[C.legKey(start)];
-    return line ? C.cleanLeg(line, start, CFG.GANGSEO_LON_W) : null;
+    return line ? C.cleanLeg(line, start, CFG.GANGSEO_SIDEWALK_W) : null;
   }
   const recordOn = () => localStorage.getItem(KEYS.recordOn) === "1";
   const voiceOn = () => localStorage.getItem(KEYS.voice) !== "0";
@@ -926,7 +926,8 @@
   $("btn-guide-start").addEventListener("click", () => {
     // 안내 중에는 지금 선택한 경로로 고정
     const cur = document.querySelector(".rcard.sel");
-    if (cur) S.sel.manualId = cur.dataset.route;
+    // 안내할 경로로 고정하고, 지도도 그 경로로 맞춤 (카드 화면에서 추천이 바뀌었으면 처음 맞춘 경로와 다를 수 있음)
+    if (cur) { S.sel.manualId = cur.dataset.route; S.sel.fittedId = cur.dataset.route; }
     setMode("guide");
   });
   /** 안내 종료(또는 도착): 실시간 요청을 멈추고 첫 화면으로 */

@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <title>좌표 맞추기 페이지 테스트</title>
+  <style>
+    body { font-family: sans-serif; margin: 0; display: flex; gap: 16px; }
+    #frame { width: 1000px; height: 720px; border: 0; flex: none; }
+    #side { padding: 12px; font-size: 14px; }
+    .pass { color: #0b6b35; } .fail { color: #b3261e; font-weight: bold; }
+  </style>
+</head>
+<body>
+  <!--
+    tools/points.html (좌표 맞추기) 을 iframe 에 띄워 점 끌기 · 중간 점 추가 · 코드 출력을 검사합니다.
+    카카오 키 도메인 제한 때문에 http://localhost:8766/test/points.html 로 열어야 합니다.
+    이 브라우저에 임시 저장된 좌표(greenwalkTools.points)는 끝나면 되돌려 놓습니다.
+  -->
+  <iframe id="frame" title="좌표 맞추기"></iframe>
+  <div id="side"><h2 id="result">실행 중…</h2><ul id="out"></ul></div>
+  <script src="../config.js"></script>
+  <script>
+  (async function () {
+    "use strict";
+    const out = document.getElementById("out");
+    let pass = 0, fail = 0;
+    function check(name, cond, detail) {
+      const li = document.createElement("li");
+      li.className = cond ? "pass" : "fail";
+      li.textContent = (cond ? "PASS " : "FAIL ") + name + (cond ? "" : "  → " + (detail === undefined ? "" : detail));
+      out.appendChild(li);
+      cond ? pass++ : fail++;
+    }
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    async function until(fn, ms) {
+      const end = Date.now() + ms;
+      while (Date.now() < end) { try { if (fn()) return true; } catch (e) { /* 아직 */ } await sleep(100); }
+      return false;
+    }
+    const KEY = "greenwalkTools.points";
+    const backup = localStorage.getItem(KEY);
+    localStorage.removeItem(KEY);
+    const CFG = window.GREENWALK_CONFIG;
+    try {
+      const frame = document.getElementById("frame");
+      frame.src = "../tools/points.html";
+      await new Promise((r) => frame.addEventListener("load", r, { once: true }));
+      const F = frame.contentWindow, D = frame.contentDocument;
+      await until(() => F.__pointsReady, 10000);
+      check("카카오맵이 뜸 (localhost:8766)", F.__pointsReady === true, String(F.__pointsReady));
+      const G = F.GreenWalkPoints, K = G.kakao(), map = G.map();
+      const names = Object.keys(CFG.POINTS);
+      const dots = [...D.querySelectorAll(".pt")];
+      check("config 의 POINTS 가 이름표 달린 점으로 모두 보임", dots.length === names.length &&
+        names.every((n) => dots.some((d) => d.dataset.name === n && d.querySelector(".lab").textContent === n)), dots.length + "/" + names.length);
+      const code0 = G.code();
+      check("처음 코드 = config 의 POINTS 그대로 (7자리) + 빈 VIA", code0.startsWith("const POINTS = {\n") &&
+        names.every((n) => code0.includes(`  ${JSON.stringify(n)}: [${CFG.POINTS[n][0].toFixed(7)}, ${CFG.POINTS[n][1].toFixed(7)}],`)) &&
+        /const VIA = \{\};\n$/.test(code0), code0.slice(0, 200));
+      // 붙여 넣을 코드는 그대로 실행하면 같은 값이 나와야 함
+      const parsed = new Function(code0 + "; return { POINTS, VIA };")();
+      check("코드는 그대로 config.js 에 붙여 넣을 수 있는 JavaScript", JSON.stringify(Object.keys(parsed.POINTS)) === JSON.stringify(names) &&
+        Object.keys(parsed.VIA).length === 0);
+
+      // ── 점 끌기: ③W 를 오른쪽으로 40px ──
+      const dot = D.querySelector('.pt[data-name="③W"] .dot');
+      const b = dot.getBoundingClientRect(), x0 = b.left + b.width / 2, y0 = b.top + b.height / 2;
+      const pe = (type, x, y) => dot.dispatchEvent(new F.PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, pointerId: 1, isPrimary: true, button: 0 }));
+      const before = G.state().points["③W"].slice();
+      const lineCount0 = D.querySelectorAll("#map svg path").length;
+      pe("pointerdown", x0, y0);
+      pe("pointermove", x0 + 20, y0);
+      pe("pointermove", x0 + 40, y0);
+      const mid = G.state().points["③W"].slice();
+      pe("pointerup", x0 + 40, y0);
+      await sleep(300);
+      const after = G.state().points["③W"];
+      const proj = map.getProjection();
+      const pxA = proj.containerPointFromCoords(new K.LatLng(before[0], before[1])), pxB = proj.containerPointFromCoords(new K.LatLng(after[0], after[1]));
+      check("점 끌기: 끄는 동안 바로 따라 움직이고, 놓으면 그 자리 (오른쪽 40px)", mid[1] > before[1] &&
+        Math.abs(pxB.x - pxA.x - 40) <= 2 && Math.abs(pxB.y - pxA.y) <= 2, JSON.stringify([before, mid, after]));
+      check("점 끌기: 코드에 새 좌표가 바로 나오고, 옮긴 점은 초록", G.code().includes(`"③W": [${after[0].toFixed(7)}, ${after[1].toFixed(7)}],`) &&
+        D.querySelector('.pt[data-name="③W"]').classList.contains("moved") && /옮긴 점 1개/.test(D.getElementById("msg").textContent));
+      check("점 끌기: 경로 선이 같이 다시 그려짐 (선 개수 그대로)", D.querySelectorAll("#map svg path").length === lineCount0, lineCount0);
+
+      // ── 중간 점 추가: ③E 와 ④북E 사이(경로 A 동쪽 인도) 가운데를 누름 ──
+      D.getElementById("btn-add").click();
+      const pE = CFG.POINTS["③E"], pN = CFG.POINTS["④북E"];
+      const m = proj.containerPointFromCoords(new K.LatLng((pE[0] + pN[0]) / 2 + 0.00003, (pE[1] + pN[1]) / 2 + 0.00004));
+      const mr = D.getElementById("map").getBoundingClientRect();
+      const cx = mr.left + m.x, cy = mr.top + m.y;
+      const el = D.elementFromPoint(cx, cy);
+      for (const type of ["mousedown", "mouseup", "click"]) {
+        el.dispatchEvent(new F.MouseEvent(type, { bubbles: true, cancelable: true, clientX: cx, clientY: cy, button: 0, view: F }));
+      }
+      await sleep(400);
+      const st = G.state();
+      const key = Object.keys(st.via)[0];
+      const vName = key && st.via[key][0];
+      check("중간 점 추가: 누른 곳 가까운 두 점(③E–④북E) 사이에 중간 점 + 그 자리 좌표", key === "③E>④북E" && st.via[key].length === 1 &&
+        !!st.points[vName] && Math.abs(st.points[vName][0] - ((pE[0] + pN[0]) / 2 + 0.00003)) < 2e-5, JSON.stringify(st.via));
+      const code1 = G.code();
+      const parsed1 = new Function(code1 + "; return { POINTS, VIA };")();
+      check("중간 점 추가: 코드의 VIA 에 나오고, POINTS 에도 그 점", JSON.stringify(parsed1.VIA) === JSON.stringify({ "③E>④북E": [vName] }) &&
+        !!parsed1.POINTS[vName] && !!D.querySelector(`.pt.via[data-name="${vName}"]`), code1.slice(-200));
+      // 새로 고쳐도 남음 (이 브라우저 임시 저장)
+      check("고친 값은 이 브라우저에 임시 저장", JSON.parse(localStorage.getItem(KEY)).via["③E>④북E"][0] === vName);
+      // 중간 점 지우기
+      D.getElementById("btn-add").click();
+      D.getElementById("btn-del").click();
+      await sleep(200);
+      check("중간 점 지우기: VIA·POINTS 에서 빠짐", Object.keys(G.state().via).length === 0 && !G.state().points[vName] && /const VIA = \{\};/.test(G.code()));
+      check("이모티콘 없음", !/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(D.documentElement.outerHTML));
+      window.__shotReady = true;
+    } catch (e) {
+      check("테스트 실행 중 오류", false, e && e.stack ? e.stack : String(e));
+    } finally {
+      if (!new URLSearchParams(location.search).get("keep")) {
+        if (backup === null) localStorage.removeItem(KEY); else localStorage.setItem(KEY, backup);
+      }
+      const r = document.getElementById("result");
+      r.className = fail ? "fail" : "pass";
+      r.textContent = `${fail ? "FAIL" : "ALL PASS"}: ${pass} 통과, ${fail} 실패`;
+      window.__done = true;
+    }
+  })();
+  </script>
+</body>
+</html>

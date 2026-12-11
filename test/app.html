@@ -343,9 +343,16 @@
         g.map((r) => r.url).join(" "));
       check("안내 모드: 음성 버튼(스피커 SVG), 기본 켬", !!$("btn-voice").querySelector("svg") && $("btn-voice").getAttribute("aria-pressed") === "true");
       check("안내 모드: 큰 안내 문구가 보임", !$("guide-panel").hidden && $("gp-text").textContent.length > 0);
-      check("안내 모드: 집 연결선(점선·골목길·기록) 없음", Object.values(S.lines).every((l) => l.dash.getLatLngs().length === 0 &&
-        l.leg.getLatLngs().length === 0) && !S.homeLayer.getLayers().some((x) => x instanceof F.GreenWalkApp.L.Polyline) &&
-        !selLine().main.getLatLngs().some((ll) => Math.abs(ll.lat - HOME.lat) < 2e-4 && Math.abs(ll.lng - HOME.lon) < 2e-4));
+      // (내 위치 기준이라 경로 위가 아니면 "내 위치 → 경로 첫 지점" 점선은 있을 수 있음 — 그건 집 연결선이 아님)
+      const atHome = (ll) => Math.abs(ll.lat - HOME.lat) < 2e-4 && Math.abs(ll.lng - HOME.lon) < 2e-4;
+      const gpsNow = F.GreenWalkApp.calcPos();
+      check("안내 모드(내 위치 기준): 집 연결선(골목길·기록·집 점선) 없음, 점선이 있으면 내 위치에서 시작", S.lastSel && S.lastSel.homeBased === false &&
+        Object.values(S.lines).every((l) => l.leg.getLatLngs().length === 0 && !l.dash.getLatLngs().some(atHome) &&
+          (l.dash.getLatLngs().length === 0 || (Math.abs(l.dash.getLatLngs()[0].lat - gpsNow.lat) < 1e-6 && Math.abs(l.dash.getLatLngs()[0].lng - gpsNow.lon) < 1e-6))) &&
+        !S.homeLayer.getLayers().some((x) => x instanceof F.GreenWalkApp.L.Polyline) && !selLine().main.getLatLngs().some(atHome),
+        "sel=" + (S.lastSel && S.lastSel.route.id) + " homeBased=" + (S.lastSel && S.lastSel.homeBased) + " route=" + selId + " " +
+        Object.entries(S.lines).map(([k, l]) => k + ":" + l.dash.getLatLngs().length + "/" + l.leg.getLatLngs().length).join(" ") +
+        " homeLayer=" + S.homeLayer.getLayers().length + " main0=" + JSON.stringify(selLine().main.getLatLngs()[0]));
       check("안내 모드: 길찾기 서버 호출 없음", routing().length === 0);
       check("안내 모드(내 위치 기준): 골목길이 없으니 OSRM 출처도 없음", !creditOn());
       {
@@ -564,7 +571,12 @@
         await toResults();
         T.setPos(p500[0], p500[1], 900);
         await sleep(1200);
+        // 카드 화면에서 추천이 바뀌어 처음 맞춘 경로(fittedId)가 지금 카드와 다른 경우를 일부러 만듦
+        const cardId = D.querySelector(".rcard.sel").dataset.route;
+        AS.sel.fittedId = F.GreenWalkApp.ROUTES.find((r) => r.id !== cardId).id;
         await startGuide();
+        check("안내시작: 지도는 안내할 경로(고른 카드)로 맞춤 (처음 맞춘 다른 경로가 아님)",
+          AS.sel.fittedId === cardId && AS.lastSel.route.id === cardId, cardId + " / fitted " + AS.sel.fittedId + " / sel " + AS.lastSel.route.id);
         const homeFirst = AS.lastSel.homeBased === true && /위치 찾는 중/.test($("gp-sub").textContent);
         {
           // 안내 중 집 출발 기준: 집 → 시작점 골목길을 파란 실선으로 경로 앞에 붙임 + 지도에 집 → 교회 전체 (안내 패널 아래)
@@ -578,7 +590,8 @@
             sl.outline.getLatLngs().length === m.length && sl.dash.getLatLngs().length === 0 && sl.leg.getLatLngs().length === 0 && creditOn(),
             homeFirst + " / " + m.length + " / credit " + creditOn());
           check("안내 중 집 출발 기준: 지도에 집 → 교회 전체가 안내 패널 아래·아래 카드 위에 보임", m.length > 3 && out.length === 0,
-            out.length + "/" + m.length + " top " + Math.round(top));
+            out.length + "/" + m.length + " top " + Math.round(top) + " bottom " + Math.round(bottom) + " W " + W + " zoom " + AS.map.getZoom() +
+            " out=" + JSON.stringify(out.map((q) => [Math.round(q.x), Math.round(q.y)])) + " gpH=" + $("guide-panel").offsetHeight);
         }
         const zoomBefore = AS.map.getZoom();
         T.setPos(p500[0], p500[1], 8);
