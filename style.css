@@ -32,6 +32,18 @@ button { font-family: inherit; }
 .map { position: absolute; inset: 0; background: #fff; }
 .leaflet-container { font-family: inherit; }
 .leaflet-control-attribution { font-size: 10px; }
+/* 집 → 시작점 골목길(OSRM) 출처: 오른쪽 버튼 아래 작게 */
+.map-credit {
+  position: absolute; z-index: 1000; right: 12px; top: calc(168px + env(safe-area-inset-top));
+  background: rgba(255, 255, 255, .85); border-radius: 6px; padding: 2px 6px;
+  font-size: 10px; color: var(--sub);
+}
+.map-credit a { color: inherit; }
+/* 카카오맵에서 현재 위치 점 (흰 테두리 파란 점) */
+.me-dot {
+  width: 16px; height: 16px; box-sizing: border-box; border-radius: 50%;
+  background: #1E6FFF; border: 3px solid #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, .3);
+}
 
 .live-badge {
   position: absolute; z-index: 1000; top: calc(12px + env(safe-area-inset-top)); left: 12px;

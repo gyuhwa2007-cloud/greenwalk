@@ -772,7 +772,21 @@
         /if \(S\.phase !== "results" \|\| \$\("screen-main"\)\.hidden\) return;/.test(a) && /map\.on\("dblclick zoomstart movestart"/.test(a) &&
         /bubblingMouseEvents: false/.test(a) && /function setMode\(mode\) \{\s*S\.mode = mode;\s*setMapOnly\(false\);/.test(a) &&
         !/home-map[\s\S]{0,300}onMapTap/.test(a));
-      check("지도 출처: '경로: OSRM / FOSSGIS'", /addAttribution\('경로: <a [^>]*>OSRM \/ FOSSGIS<\/a>'\)/.test(a));
+      check("지도 출처: '경로: OSRM / FOSSGIS' 는 골목길 선(OSRM)을 그릴 때만 (#map-credit)",
+        /id="map-credit"[^>]*hidden>경로: <a [^>]*>OSRM \/ FOSSGIS<\/a>/.test(h) && /credit\.hidden = !osrm/.test(a) &&
+        /if \(leg\) leg\.osrm = true/.test(a) && !/addAttribution\('경로/.test(a));
+      // 카카오맵 (안 되면 Leaflet 으로 대체)
+      check("카카오맵: config 에 공개용 JavaScript 키 + 3초 제한", /^[0-9a-f]{32}$/.test(CFG.KAKAO_JS_KEY) && CFG.KAKAO_TIMEOUT_MS === 3000);
+      check("카카오맵: SDK 는 autoload=false 로 불러오고, 숨은 지도에 타일이 와야 성공 (키·도메인 오류 걸러냄), 시간 넘으면 실패",
+        /dapi\.kakao\.com\/v2\/maps\/sdk\.js\?appkey=" \+ encodeURIComponent\(key\) \+ "&autoload=false"/.test(a) &&
+        /"tilesloaded", \(\) => finish\(true\)/.test(a) && /setTimeout\(\(\) => finish\(false\), timeoutMs \|\| 3000\)/.test(a) &&
+        /s\.onerror = \(\) => finish\(false\)/.test(a));
+      check("카카오맵: 안 뜨면 Leaflet 으로 대체 (map.js initMap), 좌표 순서 LatLng(lat, lng)",
+        /L = kakao \? window\.GreenWalkKakaoL : window\.L;/.test(a) && /new \(K\(\)\.LatLng\)\(a\[0\], a\[1\]\)/.test(a) &&
+        /function norm\(ll\) \{\s*if \(Array\.isArray\(ll\)\) return \[Number\(ll\[0\]\), Number\(ll\[1\]\)\];/.test(a) &&
+        h.indexOf('src="kakao-map.js"') > 0 && h.indexOf('src="kakao-map.js"') < h.indexOf('src="map.js"'));
+      check("카카오맵: 선·알약을 누른 click 은 지도 빈 곳 누름으로 치지 않음 (0.5초)", /Date\.now\(\) - \(A\.layerTapAt \|\| 0\) < 500/.test(a) &&
+        /markLayerTap\(\);/.test(a));
       check("신호 알약이 도착 핀을 피함 (pillSide)", /function pillSide/.test(a) && /rectsOverlap\([^)]*pin, 2\)/.test(a));
     }
     // ── 이모티콘 금지: 모든 파일 ──

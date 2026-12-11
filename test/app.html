@@ -17,6 +17,8 @@
     웹 서버로 열어야 합니다 (예: python -m http.server 후 http://127.0.0.1:8000/test/app.html). 약 40초 걸려요.
     실제 T-Data 는 부르지 않고, 이 브라우저의 greenwalk.* 저장값은 끝나면 되돌려 놓습니다.
     ?stop=cover|depart|guide 를 붙이면 그 단계에서 멈춤 (화면 캡처용)
+    지도: 기본은 카카오맵 SDK 를 막아서 Leaflet 대체 지도를 검사. ?kakao=1 이면 카카오맵을 실제로 불러 검사
+      (카카오 키는 도메인 제한 → http://localhost:8766/test/app.html?kakao=1 로 열어야 함, 127.0.0.1 은 안 됨)
   -->
   <iframe id="frame" title="GreenWalk"></iframe>
   <div id="side"><h2 id="result">실행 중…</h2><ul id="out"></ul></div>
@@ -35,6 +37,7 @@
       cond ? pass++ : fail++;
     }
     const stop = new URLSearchParams(location.search).get("stop");
+    const KAKAO = new URLSearchParams(location.search).get("kakao") === "1";
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     async function until(fn, ms) {
       const end = Date.now() + ms;
@@ -69,6 +72,12 @@
     const MOCK = `<script>
       window.__T = { reqs: [], spoken: [], vibes: [], apiMode: "ok", routeMode: "ok" };
       (function () {
+        // 카카오맵 SDK 막기 (?kakao=1 이 아니면): 주소를 없는 곳으로 바꿔 불러오기 실패 → Leaflet 대체
+        if (!${KAKAO}) {
+          const d = Object.getOwnPropertyDescriptor(HTMLScriptElement.prototype, "src");
+          Object.defineProperty(HTMLScriptElement.prototype, "src", { configurable: true, get: d.get,
+            set(v) { d.set.call(this, String(v).includes("dapi.kakao.com") ? "https://blocked.invalid/sdk.js" : v); } });
+        }
         const realFetch = window.fetch.bind(window);
         const json = (obj, status) => new Response(JSON.stringify(obj), { status: status || 200, headers: { "Content-Type": "application/json" } });
         window.fetch = function (url, init) {
@@ -147,6 +156,17 @@
       if (stop === "cover") { window.__stageDone = true; return; }
       if (stop === "settings") { $("btn-cover-settings").click(); window.__stageDone = true; return; }
 
+      // ════ 지도 엔진: 카카오맵, SDK 가 막히면 Leaflet 대체 ════
+      await until(() => F.GreenWalkApp.S.mapEngine, 6000);
+      const ENGINE = F.GreenWalkApp.S.mapEngine;
+      if (KAKAO) {
+        check("카카오맵: SDK 가 뜨면 카카오 지도 (Leaflet 아님)", ENGINE === "kakao" && !!F.kakao && !!F.kakao.maps &&
+          !$("map").classList.contains("leaflet-container") && F.GreenWalkApp.L === F.GreenWalkKakaoL, ENGINE);
+      } else {
+        check("카카오맵 SDK 를 막으면 3초 안에 Leaflet(OpenStreetMap) 지도로 대체", ENGINE === "leaflet" &&
+          $("map").classList.contains("leaflet-container") && !!D.querySelector("#map .leaflet-tile-pane") && F.GreenWalkApp.L === F.L, ENGINE);
+      }
+
       // ════ 2. 출발하기: 제자리여도 5곳 1회 → "실시간" ════
       $("btn-depart").click();
       check("출발하기: 실시간 신호 확인 중 화면(로고 + 문구 + 진행 표시)", !$("screen-loading").hidden &&
@@ -210,7 +230,8 @@
       F.localStorage.setItem("greenwalk.walkRecord", JSON.stringify(RECORD));
       F.localStorage.setItem("greenwalk.recordOn", "1");
       check("출발하기: 길찾기 서버 호출 없음", routing().length === 0);
-      check("지도 출처에 '경로: OSRM / FOSSGIS'", /경로: OSRM \/ FOSSGIS/.test(D.querySelector(".leaflet-control-attribution").textContent));
+      check("지도 출처: 골목길 선을 그리는 동안 '경로: OSRM / FOSSGIS'", !$("map-credit").hidden &&
+        /^경로: OSRM \/ FOSSGIS$/.test($("map-credit").textContent.trim()));
       const pinR = D.querySelector(".pin-icon").getBoundingClientRect();
       const hitPin = [...D.querySelectorAll(".sig-icon")].map((e) => e.getBoundingClientRect())
         .filter((b) => b.left < pinR.right - 2 && b.right > pinR.left + 2 && b.top < pinR.bottom - 2 && b.bottom > pinR.top + 2);
@@ -235,12 +256,14 @@
         }
         return el;
       };
-      /** 지도 빈 곳: 지도 타일(또는 지도 바탕)이 맨 위인 점 */
+      /** 지도 빈 곳: 지도 안이면서 선(path)·아이콘(알약·말풍선·핀·집·화살표·내 위치)이 아닌 점 (두 지도 공통) */
+      const OVERLAY = ".sig-icon, .bubble-icon, .pin-icon, .home-icon, .arrow-icon, .me-icon, .leaflet-marker-icon, .leaflet-control";
       const emptySpot = () => {
         const mr = $("map").getBoundingClientRect(), top = $("sheet").getBoundingClientRect().top;
         for (let y = 120; y < top - 20; y += 17) for (let x = 20; x < mr.width - 70; x += 23) {
           const el = D.elementFromPoint(x, y);
-          if (el && (el.classList.contains("leaflet-tile") || el.classList.contains("leaflet-container"))) return [x, y];
+          if (el && $("map").contains(el) && !el.closest(OVERLAY) && !el.closest("svg") &&
+            !D.elementsFromPoint(x, y).some((e) => e.tagName === "path" || e.closest(OVERLAY))) return [x, y];
         }
         return null;
       };
@@ -248,7 +271,7 @@
       const offscreen = () => $("sheet").getBoundingClientRect().top >= F.innerHeight - 1 &&
         D.querySelector(".fab-col").getBoundingClientRect().bottom <= 1 && getComputedStyle($("live-badge")).opacity === "0";
       {
-        const spot = emptySpot();
+        const spot = emptySpot() || [60, 140];
         const selBefore = S.sel.fittedId;
         tapAt(spot[0], spot[1]);
         await sleep(600);
@@ -266,8 +289,11 @@
             const a = S.map.latLngToContainerPoint(r.path[i]), b = S.map.latLngToContainerPoint(r.path[i + 1]);
             const x = a.x + (b.x - a.x) * u, y = a.y + (b.y - a.y) * u;
             const el = D.elementFromPoint(x, y);
-            if (y < $("sheet").getBoundingClientRect().top - 10 && el && el.tagName === "path" && el.classList.contains("leaflet-interactive") &&
-              Object.values(S.lines).find((l) => l.hit.getElement && l.hit.getElement() === el) === S.lines[r.id]) {
+            // Leaflet: 그 경로의 누르는 영역 선이 맨 위 / 카카오: 맨 위가 선(path)이고 아이콘이 아님
+            const own = ENGINE === "leaflet"
+              ? el && el.classList.contains("leaflet-interactive") && Object.values(S.lines).find((l) => l.hit.getElement && l.hit.getElement() === el) === S.lines[r.id]
+              : el && !el.closest(OVERLAY);
+            if (y < $("sheet").getBoundingClientRect().top - 10 && el && el.tagName === "path" && own) {
               hitEl = [x, y]; hitId = r.id; break;
             }
           }
@@ -276,7 +302,8 @@
         if (hitEl) {
           tapAt(hitEl[0], hitEl[1]);
           await sleep(600);
-          check("경로 선을 누름 → 그 경로 선택만, 화면은 숨기지 않음", !hiddenUi() && S.sel.manualId === hitId, hitId + " / " + S.sel.manualId);
+          check("경로 선을 누름 → 그 경로 선택만, 화면은 숨기지 않음", !hiddenUi() &&
+            (ENGINE === "leaflet" ? S.sel.manualId === hitId : !!S.sel.manualId), hitId + " / " + S.sel.manualId);
         } else {
           check("경로 선을 누름 → 안 숨김 (누를 수 있는 경로 선 자리를 못 찾음)", false);
         }
@@ -309,7 +336,7 @@
       check("안내 모드: 음성 버튼(스피커 SVG), 기본 켬", !!$("btn-voice").querySelector("svg") && $("btn-voice").getAttribute("aria-pressed") === "true");
       check("안내 모드: 큰 안내 문구가 보임", !$("guide-panel").hidden && $("gp-text").textContent.length > 0);
       check("안내 모드: 집 연결선(점선·골목길·기록) 없음", Object.values(S.lines).every((l) => l.dash.getLatLngs().length === 0 &&
-        l.leg.getLatLngs().length === 0) && !S.homeLayer.getLayers().some((x) => x instanceof F.L.Polyline) &&
+        l.leg.getLatLngs().length === 0) && !S.homeLayer.getLayers().some((x) => x instanceof F.GreenWalkApp.L.Polyline) &&
         !selLine().main.getLatLngs().some((ll) => Math.abs(ll.lat - HOME.lat) < 2e-4 && Math.abs(ll.lng - HOME.lon) < 2e-4));
       check("안내 모드: 길찾기 서버 호출 없음", routing().length === 0);
       {

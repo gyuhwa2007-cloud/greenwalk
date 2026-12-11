@@ -73,6 +73,8 @@
     <div id="quota-banner" class="quota-banner" hidden>실시간 한도 소진 · 예상값</div>
     <div id="live-fail" class="map-note" hidden>실시간 연결 실패 · 신호표로 계산</div>
     <div id="arrive-toast" class="arrive-toast" hidden></div>
+    <!-- 집 → 시작점 골목길 선(OSRM)을 그릴 때만 보이는 출처 -->
+    <div id="map-credit" class="map-credit" hidden>경로: <a href="https://routing.openstreetmap.de/" target="_blank" rel="noopener">OSRM / FOSSGIS</a></div>
 
     <!-- 오른쪽 동그란 버튼 (단색 아이콘) -->
     <div class="fab-col">
@@ -277,6 +279,7 @@
   <script src="guide.js"></script>
   <!-- 화면 (ui.js 가 먼저: 공통 상태, 다 읽은 뒤 시작) -->
   <script src="ui.js"></script>
+  <script src="kakao-map.js"></script>
   <script src="map.js"></script>
   <script src="poll.js"></script>
 </body>

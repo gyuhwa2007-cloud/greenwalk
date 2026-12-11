@@ -55,8 +55,8 @@
         return x.status === 200 || (x.status === 0 && x.responseText) ? x.responseText : null;
       } catch (e) { return null; }
     }
-    // 화면 코드 = ui.js + map.js + poll.js
-    const APP_FILES = ["ui.js", "map.js", "poll.js"];
+    // 화면 코드 = ui.js + map.js + poll.js + kakao-map.js
+    const APP_FILES = ["ui.js", "map.js", "poll.js", "kakao-map.js"];
     const CALC_FILES = ["geo.js", "signal.js", "route.js", "guide.js"];
     const sources = { index: readText("index.html"), files: {} };
     // 이모티콘 검사할 파일 전부

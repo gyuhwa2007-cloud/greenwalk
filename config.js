@@ -71,6 +71,10 @@ window.GREENWALK_CONFIG = {
   //   carto.com/basemaps/apikey 에서 발급 → dashboard 에서 "웹사이트 제한"에 이 앱 주소를 넣은 뒤 여기에 붙여 넣으세요.
   //   지도 타일 키는 브라우저에 그대로 보이는 값입니다(T-Data 키·비밀 코드와 다름). 비어 있으면 OpenStreetMap 기본 타일.
   CARTO_BASEMAP_KEY: "",
+  // 카카오맵 JavaScript 키: 공개용(브라우저에 그대로 보임)이고 카카오 개발자 콘솔에서 도메인 제한
+  // (https://greenwalk.vercel.app, http://localhost:8766) 이 걸려 있어 여기 둬도 됨. 비밀 키 아님
+  KAKAO_JS_KEY: "ca6896e91273c85d9d15350d4a1735bd",
+  KAKAO_TIMEOUT_MS: 3000,        // 이 시간 안에 카카오맵이 안 뜨면 Leaflet(OpenStreetMap) 지도로 대체
 
   // 거리 값을 실제로 채웠으면 false 로 바꾸세요. (true 인 동안 화면에 "예시 거리" 경고)
   DISTANCES_ARE_EXAMPLES: false,

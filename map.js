@@ -1,5 +1,6 @@
 /*
- * 이 파일이 하는 일: 지도 (Leaflet + CARTO Voyager 타일, 키가 없으면 OpenStreetMap 타일)
+ * 이 파일이 하는 일: 지도 (카카오맵. 카카오맵이 3초 안에 안 뜨면 Leaflet + OpenStreetMap 타일로 자동 대체)
+ *  - 카카오맵은 kakao-map.js 가 Leaflet 과 같은 모양(GreenWalkKakaoL)으로 감싸 줌 → 아래 코드는 두 지도에서 같이 돌아감
  *  - 경로 선(선택한 경로 = 파랑 + 흰 테두리 + 화살표, 나머지 = 회청색), 말풍선, 횡단보도 신호 알약, 도착 핀, 현재 위치
  *  - 집 아이콘 + 집 → 각 경로 첫 지점: 걸은 길 기록 > 저장된 골목길(OSRM) 실선 > 직선 점선 (안내 모드에서는 안 그림)
  *    (집 위치·기록은 localStorage 에서 읽어 지도에 그리기만 함, 어디로도 보내지 않음)
@@ -10,6 +11,8 @@
 
   const A = window.GreenWalkApp;
   const { C, CFG, S, $, esc, ROUTES, CW_KEYS } = A;
+  // 지도 엔진: initMap 이 카카오(GreenWalkKakaoL) 또는 Leaflet(window.L) 으로 정함
+  let L = window.L;
 
   const BLUE = "#1E6FFF";
   const ICON_WALKER = `<svg class="walker" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="${BLUE}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="13" cy="4" r="2" fill="${BLUE}" stroke="none"/><path d="M12.5 8l-2 6 3 2.5 1 5M10.5 14l-1.5 3.5-2.5 3M12.5 8l2.5 3h3M12.5 8L9 10l-1.5 3"/></svg>`;
@@ -18,14 +21,39 @@
   const PIN_SIZE = [38, 46], PIN_ANCHOR = [19, 45]; // 도착 핀 (신호 알약을 덜 가리게 작게)
   const arrowSvg = (deg) => `<svg viewBox="0 0 12 12" width="12" height="12" style="transform:rotate(${deg}deg)" aria-hidden="true"><path d="M3.5 2.5L8 6l-4.5 3.5" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
-  function initMap() {
-    if (typeof L === "undefined") {
+  /** 카카오맵을 먼저 시도 → 키·도메인 오류거나 3초 안에 안 뜨면 Leaflet. 끝나면 지도 만들기 */
+  async function initMap() {
+    let kakao = false;
+    try {
+      kakao = !!window.loadKakaoMaps && !!window.GreenWalkKakaoL &&
+        await window.loadKakaoMaps(CFG.KAKAO_JS_KEY, CFG.KAKAO_TIMEOUT_MS || 3000);
+    } catch (e) {
+      kakao = false;
+    }
+    L = kakao ? window.GreenWalkKakaoL : window.L;
+    A.L = L;
+    S.mapEngine = kakao ? "kakao" : "leaflet";
+    if (!L) {
+      S.mapEngine = "none";
       $("map").innerHTML = '<p class="notice" style="margin:70px 12px">지도를 불러오지 못했어요.</p>';
       return;
     }
+    $("map").classList.add("engine-" + S.mapEngine);
+    buildMap();
+  }
+
+  function buildMap() {
+    const kakao = S.mapEngine === "kakao";
     const c0 = CFG.crosswalks[CW_KEYS[0]];
     const map = L.map("map", { zoomControl: false, attributionControl: true })
       .setView([c0.lat, c0.lon], 17); // 처음 보기 (선택한 경로 전체로 맞춤)
+    if (!kakao) addLeafletTiles(map);
+    S.map = map;
+    buildLayers(map);
+  }
+
+  /** Leaflet 대체 지도의 타일 */
+  function addLeafletTiles(map) {
     // 지도 타일: CARTO Voyager (밝고 단순). 2026-09-25 부터 CARTO 래스터 타일은 API 키가 있어야 나옴 →
     // config.js 의 CARTO_BASEMAP_KEY 가 비어 있으면 OpenStreetMap 기본 타일을 씀 (키 없이 워터마크 타일이 뜨는 것 방지)
     const cartoKey = String(CFG.CARTO_BASEMAP_KEY || "").trim();
@@ -39,9 +67,10 @@
         attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
       });
     tiles.addTo(map);
-    // 집 → 시작점 골목길 선 출처
-    map.attributionControl.addAttribution('경로: <a href="https://routing.openstreetmap.de/">OSRM / FOSSGIS</a>');
-    S.map = map;
+  }
+
+  function buildLayers(map) {
+    const c0 = CFG.crosswalks[CW_KEYS[0]];
     map.createPane("routesDim").style.zIndex = 410;   // 선택 안 된 경로
     map.createPane("routesSel").style.zIndex = 420;   // 선택한 경로 (맨 위)
     map.createPane("routeArrows").style.zIndex = 430; // 진행 방향 화살표
@@ -90,9 +119,13 @@
     // 지도 빈 곳을 짧게 한 번 누름 (끌기·두 손가락 확대 뒤에는 click 이 오지 않음, 선·말풍선·알약은 지도까지 안 옴)
     //  두 번 빠르게 누르기(확대)는 숨기기로 치지 않음 → 0.25초 기다렸다가 판단
     let tapTimer = null;
+    //  카카오맵은 선·알약을 눌러도 지도 click 이 같이 올 수 있음 → 방금(0.5초 안) 지도 위 요소를 눌렀으면 무시
     map.on("click", () => {
       clearTimeout(tapTimer);
-      tapTimer = setTimeout(() => A.onMapTap && A.onMapTap(), 250);
+      tapTimer = setTimeout(() => {
+        if (Date.now() - (A.layerTapAt || 0) < 500) return;
+        if (A.onMapTap) A.onMapTap();
+      }, 250);
     });
     map.on("dblclick zoomstart movestart", () => clearTimeout(tapTimer));
   }
@@ -315,7 +348,9 @@
     }
     const pos = A.usablePos();
     const origin = C.dashOrigin(A.loadHome(), pos, r.path, CFG.GPS_MAX_FROM_START_M);
-    return origin && origin.from === "home" ? A.homeLeg(r.path[0]) : null;
+    const leg = origin && origin.from === "home" ? A.homeLeg(r.path[0]) : null;
+    if (leg) leg.osrm = true; // 출처 표기 "경로: OSRM / FOSSGIS" 는 골목길 선을 그릴 때만
+    return leg;
   }
 
   /** 경로 선·말풍선 그리기: 선택한 경로만 강조, 안내 모드에서는 선택한 경로만 */
@@ -325,6 +360,7 @@
     const home = A.loadHome();
     drawHome(selId);
     S.arrowPath = [];
+    let osrm = false;
     for (const r of ROUTES) {
       const L1 = S.lines[r.id];
       const res = results.find((x) => x.route.id === r.id);
@@ -344,6 +380,7 @@
       const o = usable && S.mode !== "guide" && !onPath
         ? C.dashOrigin(home, pos, r.path, CFG.GPS_MAX_FROM_START_M) : null;
       const prefix = usable && !onPath ? homePrefix(r, { sel }) : null;
+      if (prefix && prefix.osrm) osrm = true;
       L1.leg.setLatLngs(!sel && prefix ? prefix : []).addTo(S.map);
       L1.dash.setLatLngs(o && !prefix ? [[o.lat, o.lon], r.path[0]] : []).addTo(S.map);
       if (sel) {
@@ -365,6 +402,8 @@
       L1.shown = true;
       if (!S.map.hasLayer(L1.bubble)) L1.bubble.addTo(S.map);
     }
+    const credit = $("map-credit");
+    if (credit) credit.hidden = !osrm;
     layoutBubbles();
     drawArrows();
   }

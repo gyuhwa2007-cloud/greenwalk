@@ -269,7 +269,8 @@
     setMapOnly(false);
     show("loading");
     await A.tableReady;
-    const ok = await A.departCall();
+    // 실시간 확인과 지도(카카오 → 안 되면 Leaflet, 최대 3초) 준비를 같이 기다림
+    const [ok] = await Promise.all([A.departCall(), A.mapReady]);
     S.liveFailed = !ok;
     S.phase = "results";
     show("main");
@@ -391,7 +392,9 @@
   function openHomePick(center, question) {
     $("home-pick-q").textContent = question || "길게 누르거나 십자에 맞추세요 · 좌표만 이 휴대폰에 저장";
     $("btn-home-here").textContent = question ? "네, 여기로 저장" : "여기로 저장";
-    if (typeof L === "undefined") return;
+    // 메인 지도와 같은 엔진 (카카오맵, 안 되면 Leaflet)
+    const L = A.L || window.L;
+    if (!L) return;
     const h = loadHome();
     const c = center || h || CFG.church;
     if (!hp.map) {
@@ -1011,7 +1014,7 @@
 
   // ───────────────────────── 시작 (map.js · poll.js 를 다 읽은 뒤) ─────────────────────────
   document.addEventListener("DOMContentLoaded", () => {
-    A.initMap();
+    A.mapReady = A.initMap();
     startPositionWatch();
     renderVoiceBtn();
     // 골목길: 저장된 것을 읽고, 없거나 실패한 시작점이 있으면 조용히 다시 받기 (하루 3번까지)
