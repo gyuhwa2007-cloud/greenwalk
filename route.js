@@ -239,6 +239,34 @@
     return { best, allNoinfo: false };
   }
 
+
+  /**
+   * 집 → 시작점 골목길 하나의 시간 = 걷는 거리 ÷ 평소 속도 + 지나는 신호 횡단보도 대기
+   *  대기: 그 횡단보도에 닿는 시각(지금 + 걸린 시간) 기준 예측, 신호 정보 없는 시간대면 최악 대기(주기 − 초록)
+   *  crossings: C.legCrossings 결과. "nodata"(신호등 있는데 신호표에 없음)·"plain"(신호등 없음) 은 대기 0
+   *  o = { speedMps, nowSod, marginSec, modelFor(id, dir) } (modelFor 가 없으면 신호 횡단보도도 대기 0 + nodata 로 셈)
+   * @returns {{distM, walkSec, waitSec, totalSec, signals, worstUsed, noData, plain}}
+   */
+  function legTiming(line, crossings, crosswalks, o) {
+    const distM = C.lineLengthM(line);
+    const v = o.speedMps;
+    const walkSec = distM / v;
+    let waitSec = 0, signals = 0, worstUsed = 0, noData = 0, plain = 0;
+    for (const x of crossings || []) {
+      if (x.kind === "plain") { plain++; continue; }
+      const cw = x.kind === "signal" ? crosswalks[x.key] : null;
+      if (!cw || !o.modelFor) { noData++; continue; }
+      const need = (Number(cw.length_m) || 0) / v + (o.marginSec || 0);
+      const r = C.crossingWithModel(o.modelFor(cw.crosswalk_id, cw.direction), o.nowSod + x.alongM / v + waitSec, need, { worst: true });
+      if (!r.ok) { noData++; continue; }
+      signals++;
+      if (r.source === "none") worstUsed++;
+      waitSec += r.wait;
+    }
+    return { distM: Math.round(distM), walkSec: Math.round(walkSec), waitSec: Math.round(waitSec),
+      totalSec: Math.round(walkSec + waitSec), signals, worstUsed, noData, plain };
+  }
+
   /** 카드 순서: 추천 경로가 맨 앞, 나머지는 (비교 기준) 빠른 순. 쓸 수 없는(invalid) 경로는 뺌 */
   function cardOrder(results, bestId) {
     const list = sortResults(results.filter((r) => !r.invalid));
@@ -255,6 +283,6 @@
 
   Object.assign(C, {
     formatHM, formatDuration, resolveRoutes, computeRoute, compareSodOf, sortResults,
-    remainingRoute, signalIdsToPoll, routeSummary, cardOrder, chooseSelected, routeDistanceM, pickDeparture,
+    remainingRoute, signalIdsToPoll, routeSummary, cardOrder, chooseSelected, routeDistanceM, pickDeparture, legTiming,
   });
 })(typeof window !== "undefined" ? window : globalThis);

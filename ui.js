@@ -24,6 +24,7 @@
   };
   const LEG_TIMEOUT_MS = 5000;
   const LEG_RETRY_PER_DAY = 3;
+  const LEG_DEFAULT_MPS = 4.5 / 3.6; // 골목길 비교: 평소 속도를 아직 저장 안 했을 때 (4.5km/h)
   const NOMINATIM_URL = "https://nominatim.openstreetmap.org/search?format=json&countrycodes=kr&limit=1&q=";
   const GPS_MAX_ACCURACY_M = 30;   // 측정·건넘 판단에 쓰는 최소 정확도
   const GPS_USE_ACCURACY_M = 60;   // 남은 거리 계산에 쓰는 최소 정확도 (경로 카드 화면. 안내 모드는 CFG.GPS_GUIDE_ACCURACY_M)
@@ -150,11 +151,44 @@
   const routeStarts = () => ROUTES.filter((r) => r.path && r.path.length && r.pathNames)
     .map((r) => ({ name: r.pathNames[0], at: r.path[0] }));
 
+  /** 동네 횡단보도 (OpenStreetMap, crossings.json: 위치 + 신호등 있음/없음) — 골목길 비교용, 한 번만 읽음 */
+  let osmCrossings = null;
+  async function loadOsmCrossings() {
+    if (osmCrossings) return osmCrossings;
+    try {
+      const res = await fetch(CFG.crossingsUrl || "crossings.json", { cache: "no-cache" });
+      const j = await res.json();
+      osmCrossings = (j.crossings || []).map((c) => ({ lat: c[0], lon: c[1], signal: !!c[2] }));
+    } catch { osmCrossings = []; }
+    return osmCrossings;
+  }
+  /** 골목길 시간 계산에 쓰는 것: 동네 횡단보도, 신호 모델(지금 시각), 평소 속도 */
+  async function legContext() {
+    const crossings = await loadOsmCrossings();
+    try { await A.tableReady; } catch { /* 신호표 없음 */ }
+    const { nowMs, nowSod } = clockNow();
+    let modelFor = null;
+    try { if (S.table) modelFor = A.signalModels(nowMs, nowSod).modelFor; } catch { modelFor = null; }
+    const sp = loadSpeeds().normal;
+    return { crossings, modelFor, nowMs, nowSod, marginSec: CFG.SAFETY_MARGIN_SEC,
+      speedMps: sp ? sp.mps : LEG_DEFAULT_MPS, speedSaved: !!sp };
+  }
+  /** 골목길 하나의 거리·걷기·대기·합계 */
+  function legStats(line, ctx) {
+    const xs = C.legCrossings(line, CFG.crosswalks, ctx.crossings);
+    return C.legTiming(line, xs, CFG.crosswalks, ctx);
+  }
+
   /**
-   * 집 → 각 경로 시작점 골목길을 OSRM 도보 길찾기로 받음 (시작점마다 1번, 5초 넘으면 포기 → 직선 점선)
-   *  force: 집을 새로 저장함 → 전부 다시. 아니면 없거나·시작점 좌표가 바뀌었거나·실패한(직선 점선) 시작점만
-   *  저장: 시작점 이름별 legs["③W"] = { at: 받을 때의 시작점 좌표, line } (POINTS 를 고쳐 좌표가 바뀌면 다시 받음)
-   *  보내는 것은 집·시작점 좌표뿐, 받은 선은 localStorage 에만. 출발하기·안내 때는 부르지 않음. 사용자 안내 없이 조용히
+   * 집 → 각 경로 시작점 골목길을 OSRM 도보 길찾기로 받음 (5초 넘으면 포기 → 직선 점선)
+   *  시작점마다 두 길을 받아 "시간"이 적은 쪽을 씀:
+   *   (가) 집 → 시작점 그대로
+   *   (나) 집 → 강서로 서쪽 인도에서 집과 가장 가까운 점(①W·②W 등) → 서쪽 인도를 따라 시작점
+   *   시간 = 걷는 거리 ÷ 평소 속도 + 지나는 신호 횡단보도 대기(지금 시각 기준, 정보 없으면 최악 대기)
+   *   같은 목표 점은 한 번만 부름 (보통 시작점 수 + 1번)
+   *  force: 집을 새로 저장함 → 전부 다시. 아니면 없거나·시작점 좌표가 바뀌었거나·비교 전에 받았거나·실패한 시작점만
+   *  저장: legs["③W"] = { at: 받을 때의 시작점 좌표, line: 고른 선, cmp: { via, a, b, chosen, calcAt, speedMps } }
+   *  보내는 것은 집·목표 점 좌표뿐, 받은 선은 localStorage 에만. 출발하기·안내 때는 부르지 않음. 사용자 안내 없이 조용히
    * @returns {Promise<{got, total}|null>}
    */
   let legsBusy = false;
@@ -166,25 +200,46 @@
     // 예전 저장(좌표 키)·없어진 시작점은 버림
     const names = new Set(routeStarts().map((x) => x.name));
     store = { home: store.home, legs: Object.fromEntries(Object.entries(store.legs).filter(([k]) => names.has(k))) };
-    const todo = C.legsToFetch(store, home, routeStarts(), { includeFailed: true });
+    const todo = C.legsToFetch(store, home, routeStarts(), { includeFailed: true, requireCmp: true });
     if (!todo.length) return null;
     legsBusy = true;
     try {
-      for (const st of todo) {
+      const sw = CFG.GANGSEO_SIDEWALK_W;
+      const viaName = C.nearestNamed(home, CFG.SIDEWALK_W_NAMES, CFG.POINTS);
+      const got = {}; // 목표 점 이름 → OSRM 선 (같은 목표는 한 번만)
+      const osrm = async (name, at) => {
+        if (name in got) return got[name];
         let line = null;
         const ctl = new AbortController();
         const timer = setTimeout(() => ctl.abort(), LEG_TIMEOUT_MS);
         try {
-          const res = await fetch(C.osrmFootUrl(home, st.at), { signal: ctl.signal, cache: "no-store" });
+          const res = await fetch(C.osrmFootUrl(home, at), { signal: ctl.signal, cache: "no-store" });
           const pts = res.ok ? C.parseOsrmLine(await res.json()) : null;
-          if (pts) line = [[home.lat, home.lon], ...pts, [st.at[0], st.at[1]]];
+          if (pts) line = [[home.lat, home.lon], ...pts, [at[0], at[1]]];
         } catch { /* 실패·5초 넘음 → 직선 점선 */ }
         clearTimeout(timer);
-        store.legs[st.name] = { at: [st.at[0], st.at[1]], line };
+        got[name] = line;
+        return line;
+      };
+      const ctx = await legContext();
+      for (const st of todo) {
+        const rawA = await osrm(st.name, st.at);
+        const lineA = rawA ? C.cleanLeg(rawA, st.at, sw) : null;
+        // (나): 가장 가까운 인도 점이 시작점 자신이면 (가)와 같은 길이라 따로 없음
+        const rawB = viaName && viaName !== st.name ? await osrm(viaName, CFG.POINTS[viaName]) : null;
+        const lineB = rawB ? C.cleanLeg(rawB, st.at, sw) : null;
+        let a = null, b = null;
+        try { a = lineA ? legStats(lineA, ctx) : null; b = lineB ? legStats(lineB, ctx) : null; } catch { /* 계산 실패 → 거리만 */ }
+        if (lineA && !a) a = { distM: Math.round(C.lineLengthM(lineA)), totalSec: C.lineLengthM(lineA) / ctx.speedMps };
+        if (lineB && !b) b = { distM: Math.round(C.lineLengthM(lineB)), totalSec: C.lineLengthM(lineB) / ctx.speedMps };
+        const chosen = C.chooseLeg(a, b);
+        store.legs[st.name] = { at: [st.at[0], st.at[1]], line: chosen === "b" ? lineB : chosen === "a" ? lineA : null,
+          cmp: { via: viaName, a, b, chosen, calcAt: ctx.nowMs, speedMps: ctx.speedMps, speedSaved: ctx.speedSaved } };
       }
       if (C.sameHome(loadHome(), home)) {
         try { localStorage.setItem(KEYS.legs, JSON.stringify(store)); } catch { /* 저장 공간 부족 */ }
         S.legs = store;
+        if (!$("screen-settings").hidden) renderLegsDetail();
       }
     } finally {
       legsBusy = false;
@@ -195,12 +250,12 @@
   }
   /**
    * 앱을 열 때 조용히 골목길 받기:
-   *  저장이 없거나 시작점 좌표가 바뀐(POINTS 수정) 시작점이 있으면 → 하루 제한 없이 바로
+   *  저장이 없거나 시작점 좌표가 바뀐(POINTS 수정)·두 길 비교 전에 받은 시작점이 있으면 → 하루 제한 없이 바로
    *  실패(직선 점선)한 시작점만 있으면 → 하루 3번까지
    */
   function retryHomeLegsOnOpen() {
     const home = loadHome();
-    const todo = home ? C.legsToFetch(loadLegs(), home, routeStarts(), { includeFailed: true }) : [];
+    const todo = home ? C.legsToFetch(loadLegs(), home, routeStarts(), { includeFailed: true, requireCmp: true }) : [];
     if (!todo.length) return;
     if (todo.every((t) => t.why === "failed")) {
       let rec = null;
@@ -314,6 +369,7 @@
     const passed = S.passed.length ? S.passed.map((k) => CFG.crosswalks[k].short).join(", ") : "없음";
     $("passed-list").textContent = S.passed.length ? `${S.passed.length}곳` : "없음";
     $("passed-detail").textContent = passed;
+    renderLegsDetail();
     $("v-data").textContent = dataSummary();
     updateQuotaUi();
   }
@@ -328,7 +384,7 @@
 
   // ── 아래에서 올라오는 시트 (줄을 누르면 그 줄 내용만) ──
   const SHEET_TITLES = { home: "집 위치", guidem: "안내 시작 거리", code: "비밀 코드",
-    data: "신호 데이터", passed: "건넌 횡단보도", help: "화면 보는 법" };
+    data: "신호 데이터", passed: "건넌 횡단보도", help: "화면 보는 법", legs: "골목길 비교" };
   let sheetKind = "", sheetSeq = 0;
   function openSheet(kind, opts) {
     sheetKind = kind;
@@ -342,6 +398,7 @@
     if (kind === "speed") openSpeed(opts && opts.target);
     if (kind === "code") { $("code-input").value = ""; $("code-input").placeholder = loadCode() ? "저장됨 · 바꾸려면 새로 입력" : "비밀 코드"; }
     if (kind === "guidem") $("guide-m").value = loadGuideM();
+    if (kind === "legs") renderLegsDetail();
   }
   function closeSheet() {
     if (gps.watchId !== null) stopGpsWatch();
@@ -1077,6 +1134,46 @@
     loadCode, loadHome, homeLeg, clockNow, usablePos, calcPos, nearRoute, selectRoute, retryHomeLegsOnOpen,
   });
 
+  /**
+   * 설정 → 정보 → 골목길 비교: 시작점마다 (가)·(나) 거리·걷기·대기·합계 표 + 고른 길 + config 첫 구간 거리와 차이
+   * (집 좌표는 화면에 보이지 않음)
+   */
+  function renderLegsDetail() {
+    const st = S.legs && C.sameHome(S.legs.home, loadHome()) ? S.legs : null;
+    const starts = [...new Map(routeStarts().map((x) => [x.name, x])).values()];
+    const items = st ? starts.map((x) => [x, st.legs[x.name]]).filter(([, e]) => e && e.cmp) : [];
+    setText($("v-legs"), !loadHome() ? "없음" : items.length ? `${items.length}곳 비교` : "받는 중 · 없음");
+    if (!items.length) { setHtml($("legs-detail"), '<p class="ss-text">없음</p>'); return; }
+    const dur = (sec) => (Number.isFinite(sec) ? C.formatDuration(sec) : "-");
+    const tags = (r) => [
+      r.noData ? `신호 정보 없는 횡단보도 지남 ${r.noData}` : "",
+      r.worstUsed ? `신호 정보 없는 시간대 → 최악 대기 ${r.worstUsed}` : "",
+      r.plain ? `신호등 없는 횡단보도 ${r.plain}` : "",
+    ].filter(Boolean).map((t) => `<small class="legs-tag${/신호 정보 없는 횡단보도/.test(t) ? " warn" : ""}">${esc(t)}</small>`).join("");
+    const row = (label, r, on) => r
+      ? `<tr class="${on ? "on" : ""}"><td>${esc(label)}${tags(r)}</td><td>${r.distM} m</td><td>${dur(r.walkSec)}</td><td>${dur(r.waitSec)}</td><td>${dur(r.totalSec)}</td></tr>`
+      : `<tr class="none"><td>${esc(label)}</td><td colspan="4">${on === null ? "(가)와 같은 길" : "받지 못함"}</td></tr>`;
+    const first = items[0][1].cmp;
+    const html = items.map(([x, e]) => {
+      const c = e.cmp, routes = ROUTES.filter((r) => r.pathNames && r.pathNames[0] === x.name);
+      const sameAsA = !c.b && c.via === x.name;
+      const pick = c.chosen === "b" ? c.b : c.chosen === "a" ? c.a : null;
+      const diffs = pick ? routes.map((r) => [r, C.configLegDiff(r, pick.distM, CFG.crosswalks)]).filter(([, d]) => d) : [];
+      return `<section class="legs-st"><h4>${esc(x.name)} 시작 · ${esc(routes.map((r) => r.name.replace("경로 ", "")).join("·"))}</h4>` +
+        '<table class="legs-table"><thead><tr><th></th><th>거리</th><th>걷기</th><th>대기</th><th>합계</th></tr></thead><tbody>' +
+        row("(가) 집 → 시작점", c.a, c.chosen === "a") +
+        row(`(나) ${c.via || "-"} 거쳐 인도 따라`, c.b, sameAsA ? null : c.chosen === "b") +
+        "</tbody></table>" +
+        `<p class="legs-pick">${c.chosen ? `고른 길: ${c.chosen === "a" ? "(가)" : "(나)"}` : "두 길 모두 받지 못함 · 직선 점선"}</p>` +
+        diffs.map(([r, d]) => `<p class="legs-cfg${d.big ? " big" : ""}">${esc(r.name)} config 첫 구간 ${d.cfgM} m · 골목길 기준 ${d.mineM} m ` +
+          `(${d.diffM >= 0 ? "+" : ""}${d.diffM} m)${d.big ? " · 차이 큼" : ""}</p>`).join("") +
+        "</section>";
+    }).join("");
+    const when = Number.isFinite(first.calcAt) ? C.formatHM(C.kstSecondsOfDay(new Date(first.calcAt))) : "-";
+    const spd = `${C.mpsToKmh(first.speedMps).toFixed(1)}km/h${first.speedSaved ? "" : "(기본값)"}`;
+    setHtml($("legs-detail"), html + `<p class="ss-note">계산 시각 ${when} 기준 신호 · 평소 속도 ${spd} · config 거리는 바꾸지 않음</p>`);
+  }
+
   // ───────────────────────── 시작 (map.js · poll.js 를 다 읽은 뒤) ─────────────────────────
   document.addEventListener("DOMContentLoaded", () => {
     // 걸은 길 기록 기능은 없어짐 → 예전에 저장한 값 지우기
@@ -1086,10 +1183,10 @@
     startPositionWatch();
     renderVoiceBtn();
     // 골목길: 저장된 것을 읽고, 없거나 실패한 시작점이 있으면 조용히 다시 받기 (하루 3번까지)
+    // 앱을 열면 첫 화면 (실시간 호출 0회). 신호표만 미리 읽어 둠 (골목길 비교에도 씀)
+    A.tableReady = A.loadSignalTable();
     S.legs = loadLegs();
     retryHomeLegsOnOpen();
-    // 앱을 열면 첫 화면 (실시간 호출 0회). 신호표만 미리 읽어 둠
-    A.tableReady = A.loadSignalTable();
     show("cover");
 
     // 1초마다 화면 갱신. 실시간 요청은 안내 모드에서만 tick 안의 maybePoll 이 함

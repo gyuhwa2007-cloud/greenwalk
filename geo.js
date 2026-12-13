@@ -309,14 +309,16 @@
   }
 
   /**
-   * 골목길을 (다시) 받아야 하는 시작점. 저장은 시작점 이름별: legs["③W"] = { at: [lat, lon], line: [[lat, lon]...] | null }
+   * 골목길을 (다시) 받아야 하는 시작점. 저장은 시작점 이름별: legs["③W"] = { at: [lat, lon], line: [[lat, lon]...] | null, cmp }
    * starts: [{ name: "③W", at: [lat, lon] }]
    * why: "new"(저장 없음·집이 바뀜·예전 좌표 키 저장) / "moved"(시작점 좌표가 바뀜) → 바로 받기,
+   *      "nocmp"(두 길 비교 전에 받은 것) → opts.requireCmp 일 때만, 바로 받기
    *      "failed"(받기 실패, 직선 점선) → opts.includeFailed 일 때만 (앱을 열 때 하루 3번까지)
    * @returns {[{name, at, why}]}
    */
   function legsToFetch(store, home, starts, opts) {
     const failedToo = !!(opts && opts.includeFailed);
+    const cmpToo = !!(opts && opts.requireCmp);
     if (!home) return [];
     const same = !!store && !!store.legs && sameHome(store.home, home);
     const seen = new Set(), out = [];
@@ -327,6 +329,7 @@
       const ok = e && typeof e === "object" && !Array.isArray(e) && Array.isArray(e.at);
       if (!ok) out.push({ name: st.name, at: st.at, why: "new" });
       else if (!sameStart(e.at, st.at)) out.push({ name: st.name, at: st.at, why: "moved" });
+      else if (cmpToo && !e.cmp) out.push({ name: st.name, at: st.at, why: "nocmp" }); // 두 길 비교 전에 받은 것
       else if (failedToo && !e.line) out.push({ name: st.name, at: st.at, why: "failed" });
     }
     return out;
@@ -374,6 +377,114 @@
     return { ok: reason === "ok", reason, acc, distM: distM === null || !Number.isFinite(distM) ? distM : Math.round(distM), homeM };
   }
 
+
+  // ───────────────────────── 집 → 시작점 골목길 두 가지 비교 ─────────────────────────
+
+  /** 선 길이(m) */
+  function lineLengthM(line) {
+    let d = 0;
+    for (let i = 1; i < (line || []).length; i++) d += haversineMeters(line[i - 1][0], line[i - 1][1], line[i][0], line[i][1]);
+    return d;
+  }
+  /** 이름 붙은 점(points[name] = [lat, lon]) 가운데 pos 에서 가장 가까운 점 이름 */
+  function nearestNamed(pos, names, points) {
+    let best = null, bd = Infinity;
+    for (const n of names || []) {
+      const q = points && points[n];
+      if (!pos || !Array.isArray(q)) continue;
+      const d = haversineMeters(pos.lat, pos.lon, q[0], q[1]);
+      if (d < bd) { bd = d; best = n; }
+    }
+    return best;
+  }
+  /** 점 q 를 선에 내린 곳: 선까지 거리(m)·선 처음부터 거리(m) */
+  function projectOnLine(line, q) {
+    let best = { dist: Infinity, along: 0 }, run = 0;
+    for (let i = 1; i < line.length; i++) {
+      const a = localXY(line[i - 1][0], line[i - 1][1], q[0], q[1]), b = localXY(line[i][0], line[i][1], q[0], q[1]);
+      const dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy);
+      const t = L ? Math.max(0, Math.min(1, -(a.x * dx + a.y * dy) / (L * L))) : 0;
+      const d = Math.hypot(a.x + dx * t, a.y + dy * t);
+      if (d < best.dist) best = { dist: d, along: run + L * t };
+      run += L;
+    }
+    return best;
+  }
+  /** 선이 선분 e0-e1 을 가로지르는 곳의 선 처음부터 거리(m). 끝점에 닿기만 하면 아님. 없으면 null */
+  function crossAlong(line, e0, e1) {
+    const B = localXY(e1[0], e1[1], e0[0], e0[1]); // e0 = (0, 0)
+    let run = 0;
+    for (let i = 1; i < line.length; i++) {
+      const p = localXY(line[i - 1][0], line[i - 1][1], e0[0], e0[1]), r = localXY(line[i][0], line[i][1], e0[0], e0[1]);
+      const dx = r.x - p.x, dy = r.y - p.y, L = Math.hypot(dx, dy);
+      const den = dx * B.y - dy * B.x;
+      if (den) {
+        const t = ((0 - p.x) * B.y - (0 - p.y) * B.x) / den;     // 선 위 위치 0~1
+        const u = ((0 - p.x) * dy - (0 - p.y) * dx) / den;       // 횡단보도 위 위치 0~1
+        if (t >= 0 && t <= 1 && u > 0.02 && u < 0.98) return run + L * t;
+      }
+      run += L;
+    }
+    return null;
+  }
+  /**
+   * 골목길 선이 지나는 횡단보도 (선 처음부터 거리 순)
+   *  config 횡단보도(신호표 있음) → "signal": 선이 횡단보도를 가로지르거나, 양 끝을 모두 6m 안으로 지남(옆길을 인도 따라 건넘)
+   *  OSM 횡단보도(crossings.json) → 선에서 10m 안. config 횡단보도 가운데에서 25m 안이면 같은 횡단보도라 뺌
+   *    신호등 있음 = "nodata"(신호표에 없음: 대기 0 + 표시), 신호등 없음 = "plain"(대기 0)
+   * @returns {Array<{kind, key?, alongM, at}>}
+   */
+  function legCrossings(line, crosswalks, osm) {
+    const pts = (line || []).filter((q) => Array.isArray(q) && Number.isFinite(q[0]) && Number.isFinite(q[1]));
+    if (pts.length < 2) return [];
+    const out = [];
+    const cws = Object.entries(crosswalks || {}).filter(([, c]) => c && Array.isArray(c.ends) && c.ends.length === 2);
+    for (const [key, c] of cws) {
+      let along = crossAlong(pts, c.ends[0], c.ends[1]);
+      if (along === null) {
+        const p0 = projectOnLine(pts, c.ends[0]), p1 = projectOnLine(pts, c.ends[1]);
+        if (p0.dist <= 6 && p1.dist <= 6 && Math.abs(p0.along - p1.along) > 3) along = Math.min(p0.along, p1.along);
+      }
+      if (along !== null) out.push({ kind: "signal", key, alongM: along, at: [c.lat, c.lon] });
+    }
+    for (const o of osm || []) {
+      const q = [o.lat, o.lon];
+      if (cws.some(([, c]) => haversineMeters(o.lat, o.lon, c.lat, c.lon) < 25)) continue;
+      const p = projectOnLine(pts, q);
+      if (p.dist <= 10) out.push({ kind: o.signal ? "nodata" : "plain", alongM: p.along, at: q });
+    }
+    return out.sort((a, b) => a.alongM - b.alongM);
+  }
+  /** 두 길 중 시간이 적은 쪽: "a"(집 → 시작점 그대로) / "b"(가까운 강서로 인도 점 → 인도 따라) / null(둘 다 없음) */
+  function chooseLeg(a, b) {
+    if (!a && !b) return null;
+    if (!b) return "a";
+    if (!a) return "b";
+    return b.totalSec < a.totalSec ? "b" : "a";
+  }
+  /**
+   * config 첫 구간 거리("출발 → ③ 다이소 앞" 605m 등)와 골목길 기준 거리 비교 (바꾸지 않고 알려 주기만)
+   *  골목길 기준 = 골목길 + 경로 선에서 시작점 → 첫 횡단보도 끝까지
+   *  big = 차이가 60m 또는 15% 넘음
+   */
+  function configLegDiff(route, legM, crosswalks) {
+    const segs = route.segments || [];
+    const w = segs.find((s) => s.type === "walk");
+    const cs = segs.find((s) => s.type === "crosswalk");
+    const cfgM = w ? Number(w.distance_m != null ? w.distance_m : w.distance) : NaN;
+    if (!Number.isFinite(cfgM) || !Number.isFinite(legM)) return null;
+    const c = cs && crosswalks[cs.key || cs.ref];
+    const path = route.path || [];
+    let along = 0;
+    if (c && c.ends && path.length) {
+      let k = path.findIndex((q) => c.ends.some((e) => haversineMeters(q[0], q[1], e[0], e[1]) < 1));
+      if (k > 0) along = lineLengthM(path.slice(0, k + 1));
+    }
+    const mineM = Math.round(legM + along);
+    const diffM = mineM - Math.round(cfgM);
+    return { cfgM: Math.round(cfgM), mineM, diffM, big: Math.abs(diffM) > Math.max(60, cfgM * 0.15) };
+  }
+
   /** 교회(도착지)에서 radiusM(30m) 안에 들어왔는지 */
   function isArrived(pos, dest, radiusM) {
     if (!pos || !dest) return false;
@@ -382,7 +493,7 @@
 
   Object.assign(C, {
     cleanHome, dashOrigin, cleanLeg, sidewalkLonAt, sameStart, sameHome, osrmFootUrl, parseOsrmLine, legsToFetch, legsRetryAllowed, isArrived,
-    distToLineM, guideStartCheck,
+    distToLineM, guideStartCheck, lineLengthM, nearestNamed, projectOnLine, legCrossings, chooseLeg, configLegDiff,
     haversineMeters, gpsNearRoute, pathFromPosition, updateCrossingTrack,
     pruneSamples, isStationary, rectsOverlap, placeBubbles,
   });

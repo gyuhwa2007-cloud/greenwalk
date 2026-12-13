@@ -701,6 +701,54 @@
         C.legsRetryAllowed(null, "2026-12-10", 3) && C.legsRetryAllowed({ date: "2026-12-10", count: 2 }, "2026-12-10", 3) &&
         !C.legsRetryAllowed({ date: "2026-12-10", count: 3 }, "2026-12-10", 3) && C.legsRetryAllowed({ date: "2026-12-09", count: 3 }, "2026-12-10", 3));
 
+      check("골목길: 두 길 비교 전에 받은 것(cmp 없음)은 requireCmp 일 때 'nocmp' → 바로 다시 받음",
+        names(C.legsToFetch({ home: h0, legs: { "③W": { at: starts[0].at, line: [[1, 2]] }, "②W": { at: starts[2].at, line: [[1, 2]], cmp: {} } } }, h0, starts, { requireCmp: true })) === "③W:nocmp" &&
+        C.legsToFetch({ home: h0, legs: { "③W": { at: starts[0].at, line: [[1, 2]] }, "②W": { at: starts[2].at, line: [[1, 2]] } } }, h0, starts).length === 0);
+
+      // 집 → 시작점 두 길 비교: (가) 집 → 시작점 그대로 / (나) 가장 가까운 서쪽 인도 점 → 인도 따라 시작점
+      {
+        const PT = CFG.POINTS, X = CFG.crosswalks;
+        check("골목길 비교: 집과 가장 가까운 서쪽 인도 점 (①W 북쪽 집 → ①W, ③W 옆 집 → ③W)",
+          C.nearestNamed({ lat: PT["①W"][0] + 0.001, lon: PT["①W"][1] - 0.002 }, CFG.SIDEWALK_W_NAMES, PT) === "①W" &&
+          C.nearestNamed({ lat: PT["③W"][0], lon: PT["③W"][1] - 0.003 }, CFG.SIDEWALK_W_NAMES, PT) === "③W" &&
+          C.nearestNamed(null, CFG.SIDEWALK_W_NAMES, PT) === null);
+        const swLine = (a, b) => { const i = CFG.SIDEWALK_W_NAMES.indexOf(a), j = CFG.SIDEWALK_W_NAMES.indexOf(b);
+          return CFG.SIDEWALK_W_NAMES.slice(Math.min(i, j), Math.max(i, j) + 1).map((n) => PT[n]); };
+        const kinds = (xs) => xs.map((x) => x.kind + (x.key ? ":" + x.key : "")).join(",");
+        check("골목길 비교: 서쪽 인도 ①W → ③W 는 강서로 횡단보도를 건너지 않음 (끝에 닿기만 함)",
+          C.legCrossings(swLine("①W", "③W"), X, []).length === 0, kinds(C.legCrossings(swLine("①W", "③W"), X, [])));
+        check("골목길 비교: ③W → ③E 로 가로지르면 ③ 다이소 앞 신호 횡단보도",
+          kinds(C.legCrossings([[PT["③W"][0], PT["③W"][1] - 0.0003], PT["③W"], PT["③E"], [PT["③E"][0], PT["③E"][1] + 0.0003]], X, [])) === "signal:daiso");
+        check("골목길 비교: 서쪽 인도 ③W → ④남W 는 ④ 서쪽 옆길 횡단보도(신호표 있음)를 인도 따라 건넘",
+          kinds(C.legCrossings(swLine("③W", "④남W"), X, [])) === "signal:sideWest", kinds(C.legCrossings(swLine("③W", "④남W"), X, [])));
+        const L1 = [[37.5530, 126.8300], [37.5530, 126.8330]]; // 동서로 약 265m
+        const osm = [{ lat: 37.55304, lon: 126.8310, signal: true }, { lat: 37.5530, lon: 126.8320, signal: false },
+          { lat: 37.5540, lon: 126.8315, signal: true }, { lat: X.daiso.lat, lon: X.daiso.lon, signal: true }];
+        const xs1 = C.legCrossings(L1, X, osm);
+        check("골목길 비교: OSM 횡단보도 10m 안 → 신호등 있으면 'nodata'(신호표에 없음), 없으면 'plain', 멀거나 config 와 같은 곳은 뺌 (거리 순)",
+          kinds(xs1) === "nodata,plain" && xs1[0].alongM > 80 && xs1[0].alongM < 100 && xs1[1].alongM > xs1[0].alongM, kinds(xs1));
+        // 대기: 주기 100초·초록 20초 신호, 30초에 도착(빨간불) → 다음 초록(100초)까지 70초 대기
+        const fake = (source) => () => ({ paramsAt: () => ({ params: { cycle_sec: 100, green_sec: 20, phase_sec: 0 }, source, until: Infinity }) });
+        const cw1 = { k: { crosswalk_id: 1, direction: "X", length_m: 10 } };
+        const line100 = [[37.55, 126.83], [37.55 + 100 / 111195, 126.83]];
+        const tm = C.legTiming(line100, [{ kind: "signal", key: "k", alongM: 30 }, { kind: "nodata", alongM: 50 }, { kind: "plain", alongM: 60 }], cw1,
+          { speedMps: 1, nowSod: 0, marginSec: 0, modelFor: fake("table") });
+        check("골목길 시간: 걷기 = 거리 ÷ 속도, 신호 횡단보도 대기 = 닿는 시각 기준(30초 도착 → 다음 초록 100초까지 70초), 신호 정보 없는 횡단보도는 대기 0 + 표시",
+          Math.abs(tm.distM - 100) <= 1 && Math.abs(tm.walkSec - 100) <= 1 && tm.waitSec === 70 && tm.totalSec === tm.walkSec + 70 &&
+          tm.signals === 1 && tm.noData === 1 && tm.plain === 1 && tm.worstUsed === 0, J(tm));
+        const tw = C.legTiming(line100, [{ kind: "signal", key: "k", alongM: 30 }], cw1, { speedMps: 1, nowSod: 0, marginSec: 0, modelFor: fake("none") });
+        check("골목길 시간: 그 시간대 신호 정보 없음 → 최악 대기(주기 − 초록 = 80초)", tw.waitSec === 80 && tw.worstUsed === 1, J(tw));
+        const tn = C.legTiming(line100, [{ kind: "signal", key: "k", alongM: 30 }], cw1, { speedMps: 1, nowSod: 0, marginSec: 0, modelFor: null });
+        check("골목길 시간: 신호표를 못 읽으면 대기 0 + 신호 정보 없음으로 셈", tn.waitSec === 0 && tn.noData === 1);
+        check("골목길 비교: 시간이 적은 쪽 (같으면 (가)), 한쪽만 있으면 그쪽, 둘 다 없으면 null",
+          C.chooseLeg({ totalSec: 500 }, { totalSec: 480 }) === "b" && C.chooseLeg({ totalSec: 480 }, { totalSec: 480 }) === "a" &&
+          C.chooseLeg({ totalSec: 480 }, null) === "a" && C.chooseLeg(null, { totalSec: 1 }) === "b" && C.chooseLeg(null, null) === null);
+        const RA = C.resolveRoutes(CFG).find((r) => r.id === "A"), RB = C.resolveRoutes(CFG).find((r) => r.id === "B-1");
+        const dA = C.configLegDiff(RA, 640, X), dA2 = C.configLegDiff(RA, 800, X), dB = C.configLegDiff(RB, 640, X);
+        check("config 첫 구간과 비교: 경로 A 605m vs 골목길 640m → +35m(작음), 800m → 차이 큼, 경로 B-1 은 시작점 → ④ 북쪽까지 인도 거리 더함",
+          dA.cfgM === 605 && dA.diffM === 35 && !dA.big && dA2.big && dB.cfgM === 751 && dB.mineM > 640 + 100, J([dA, dA2, dB]));
+      }
+
       // 골목길 선 정리: 강서로 서쪽 인도선(config POINTS 를 이은 선) 동쪽(차도 안)으로 들어간 부분 자르기
       {
         const SW = CFG.GANGSEO_SIDEWALK_W;
@@ -795,7 +843,8 @@
         !/maybePoll[\s\S]{0,40}fetchHomeLegs/.test(a));
       check("골목길: 앱을 열 때 조용히 받기(시작점이 바뀌었거나 없으면 바로, 실패만 있으면 하루 3번), '다시 받기' 버튼 없음, 그릴 때 정리",
         /retryHomeLegsOnOpen\(\);/.test(a) && /legsRetryAllowed\(rec, today, LEG_RETRY_PER_DAY\)/.test(a) &&
-        /if \(todo\.every\(\(t\) => t\.why === "failed"\)\) \{/.test(a) && /store\.legs\[st\.name\] = \{ at: \[st\.at\[0\], st\.at\[1\]\], line \};/.test(a) &&
+        /if \(todo\.every\(\(t\) => t\.why === "failed"\)\) \{/.test(a) && /store\.legs\[st\.name\] = \{ at: \[st\.at\[0\], st\.at\[1\]\], line: chosen === "b" \? lineB : chosen === "a" \? lineA : null,/.test(a) &&
+        /const chosen = C\.chooseLeg\(a, b\);/.test(a) && /requireCmp: true/.test(a) &&
         !/btn-legs-refetch/.test(a + h) && /C\.cleanLeg\(e\.line, start, CFG\.GANGSEO_SIDEWALK_W\)/.test(a));
       check("지도만 크게 보기: 경로 카드 화면에서만(안내 모드 끔), 빈 곳 click 만(두 번 누름·움직임 취소), 선·알약은 지도로 안 넘김",
         /if \(S\.phase !== "results" \|\| \$\("screen-main"\)\.hidden\) return;/.test(a) && /map\.on\("dblclick zoomstart movestart"/.test(a) &&

@@ -362,3 +362,18 @@ input[type="text"] {
 .main-screen.map-only .quota-banner, .main-screen.map-only .map-note {
   transform: translateY(calc(-100% - 80px)); opacity: 0; pointer-events: none;
 }
+
+/* 설정 → 골목길 비교 표 */
+.legs-st { margin: 10px 0 14px; }
+.legs-st h4 { margin: 0 0 6px; font-size: 14px; font-weight: 700; color: var(--text); }
+.legs-table { width: 100%; border-collapse: collapse; font-size: 13px; color: var(--text); }
+.legs-table th { font-weight: 500; color: var(--sub); text-align: right; padding: 4px 4px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.legs-table td { text-align: right; padding: 6px 4px; border-bottom: 1px solid var(--line); white-space: nowrap; vertical-align: top; }
+.legs-table td:first-child, .legs-table th:first-child { text-align: left; white-space: normal; }
+.legs-table tr.on td { color: var(--blue); font-weight: 700; }
+.legs-table tr.none td { color: var(--sub); }
+.legs-tag { display: block; font-size: 11px; font-weight: 400; color: var(--sub); }
+.legs-tag.warn { color: var(--sig-red); }
+.legs-pick { margin: 6px 0 2px; font-size: 13px; color: #4E5968; }
+.legs-cfg { margin: 2px 0; font-size: 12px; color: var(--sub); }
+.legs-cfg.big { color: var(--sig-red); }
