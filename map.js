@@ -2,8 +2,8 @@
  * 이 파일이 하는 일: 지도 (카카오맵. 카카오맵이 3초 안에 안 뜨면 Leaflet + OpenStreetMap 타일로 자동 대체)
  *  - 카카오맵은 kakao-map.js 가 Leaflet 과 같은 모양(GreenWalkKakaoL)으로 감싸 줌 → 아래 코드는 두 지도에서 같이 돌아감
  *  - 경로 선(선택한 경로 = 파랑 + 흰 테두리 + 화살표, 나머지 = 회청색), 말풍선, 횡단보도 신호 알약, 도착 핀, 현재 위치
- *  - 집 아이콘 + 집 → 각 경로 첫 지점: 걸은 길 기록 > 저장된 골목길(OSRM) 실선 > 직선 점선 (안내 모드에서는 안 그림)
- *    (집 위치·기록은 localStorage 에서 읽어 지도에 그리기만 함, 어디로도 보내지 않음)
+ *  - 집 아이콘 + 집 → 각 경로 첫 지점: 저장된 골목길(OSRM) 실선 > 직선 점선 (안내 중 내 위치 기준이면 안 그림)
+ *    (집 위치는 localStorage 에서 읽어 지도에 그리기만 함, 어디로도 보내지 않음)
  *  - 지도 맞추기. 아이콘은 모두 인라인 SVG (이모티콘 쓰지 않음). ui.js 가 만든 window.GreenWalkApp 을 씀
  */
 (function () {
@@ -113,7 +113,7 @@
       icon: L.divIcon({ className: "pin-icon", html: ICON_PIN, iconSize: PIN_SIZE, iconAnchor: PIN_ANCHOR }),
       title: ch.label, zIndexOffset: 1200, keyboard: false,
     }).on("click", () => {}).addTo(map);
-    // 집 아이콘·걸은 길 (drawHome 이 채움)
+    // 집 아이콘 (drawHome 이 채움)
     S.homeLayer = L.layerGroup().addTo(map);
     map.on("zoomend", () => { layoutBubbles(); drawArrows(); setTimeout(placeCredit, 60); });
     // 지도 빈 곳을 짧게 한 번 누름 (끌기·두 손가락 확대 뒤에는 click 이 오지 않음, 선·말풍선·알약은 지도까지 안 옴)
@@ -147,10 +147,10 @@
     if (!S.map) return;
     const r = ROUTES.find((x) => x.id === id);
     if (!r || !r.path) return;
-    // 출발하기 뒤 / 안내 중 집 출발 기준: 집 → 시작점(골목길·기록, 없으면 집)까지 포함해 집 → 교회 전체가 보이게
+    // 안내 시작 전(늘 집에서 출발) / 안내 중 집 출발 기준: 집 → 시작점(골목길, 없으면 집)까지 포함해 집 → 교회 전체가 보이게
     const homeMode = S.mode !== "guide" || guideHomeBased(r.id);
     const home = A.loadHome();
-    const pre = homeMode ? homePrefix(r) || (S.mode === "guide" && home ? [[home.lat, home.lon]] : []) : [];
+    const pre = homeMode ? homePrefix(r) || (home ? [[home.lat, home.lon]] : []) : [];
     const pts = pre.concat(r.path);
     const p = A.calcPos();
     if (p && A.nearRoute(r.path, p)) pts.push([p.lat, p.lon]);
@@ -317,14 +317,12 @@
     return counts;
   }
 
-  /** 집 아이콘 + 걸은 길 기록(집 → 선택한 경로 첫 지점까지) 실선. 바뀔 때만 다시 그림 */
+  /** 집 아이콘. 바뀔 때만 다시 그림 */
   function drawHome(selId) {
     if (!S.map || !S.homeLayer) return;
     const home = A.loadHome();
-    const rec = A.loadRecord();
-    const r = ROUTES.find((x) => x.id === selId);
     const guide = S.mode === "guide";
-    const key = JSON.stringify([home, rec.length, rec.length ? rec[rec.length - 1][2] : 0, selId, guide]);
+    const key = JSON.stringify([home, selId, guide]);
     if (key === S.homeKey) return;
     S.homeKey = key;
     S.homeLayer.clearLayers();
@@ -337,25 +335,13 @@
   }
 
   /**
-   * 집 → 이 경로 첫 지점 선 (안내 모드에서는 없음):
-   *  걸은 길 기록(집 → 강서로 부분)이 있으면 그것이 우선 → 집에 있으면 저장된 골목길(OSRM) → 없으면 null(직선 점선)
-   *  byRecord 는 선택한 경로에만 씀 (기록은 한 줄이라)
+   * 집 → 이 경로 첫 지점 골목길 (저장된 OSRM 선, 없으면 null → 직선 점선)
+   * 안내 시작 전에는 늘 집에서 출발로 그림 (GPS 는 쓰지 않음). 안내 중에는 집 출발 기준일 때만
    */
-  function homePrefix(r, opts) {
-    const o = opts || {};
-    if (!r || !r.path || !r.path.length) return null;
-    // 안내 모드에서는 선택한 경로가 집 출발 기준(멀리 있거나 GPS 없음)일 때만 (내 위치 기준이면 집 연결선 없음)
+  function homePrefix(r) {
+    if (!r || !r.path || !r.path.length || !A.loadHome()) return null;
     if (S.mode === "guide" && !guideHomeBased(r.id)) return null;
-    if (o.sel !== false) {
-      const rec = A.loadRecord();
-      if (rec.length >= 2) {
-        const pts = C.recordToRoute(rec, r.path[0], 30);
-        if (pts.length >= 2) return pts;
-      }
-    }
-    const pos = A.calcPos();
-    const origin = C.dashOrigin(A.loadHome(), pos, r.path, CFG.GPS_MAX_FROM_START_M);
-    const leg = origin && origin.from === "home" ? A.homeLeg(r.path[0]) : null;
+    const leg = A.homeLeg(r);
     if (leg) leg.osrm = true; // 출처 표기 "경로: OSRM / FOSSGIS" 는 골목길 선을 그릴 때만
     return leg;
   }
@@ -411,17 +397,14 @@
       const geo = usable ? C.pathFromPosition(r.path, sel && near ? pos : null) : { solid: [], dashed: null };
       L1.hit.setLatLngs(usable ? r.path : []);
       L1.dim.setLatLngs(usable && !sel ? r.path : []);
-      // 집 → 이 경로 첫 지점 (안내 모드에서는 안 그림, GPS 가 이미 경로 위여도 안 그림)
-      //  선택한 경로에 걸은 길 기록이 있으면 기록이 우선 → 집에 있으면 저장된 골목길 실선 → 없으면 직선 점선
-      //  (GPS 가 집 밖 1.5km 안이면 GPS → 첫 지점 직선 점선)
+      // 집 → 이 경로 첫 지점: 저장된 골목길 실선, 없으면 직선 점선 (안내 시작 전에는 GPS 와 상관없이 늘 집에서)
       //  선택한 경로: 그 선을 경로 선 앞에 붙여 집 → 교회 전부 파란 실선(흰 테두리) + 화살표
-      //  선택 안 된 경로: 골목길만 연한 회색 (기록은 선택한 경로에만)
+      //  선택 안 된 경로: 골목길만 연한 회색. 안내 중(내 위치 기준)에는 집 연결선 없음
       const onPath = sel && geo.dashed === null && near;
-      // 안내 모드에서는 선택한 경로가 집 출발 기준일 때만 집 연결선 (경로 카드 화면과 같은 규칙)
+      // 집 → 시작점 직선 점선(골목길이 없을 때): 안내 시작 전에는 늘 집에서, 안내 중에는 집 출발 기준일 때만
       const homeMode = S.mode !== "guide" || (sel && !!res.homeBased);
-      const o = usable && homeMode && !onPath
-        ? C.dashOrigin(home, pos, r.path, CFG.GPS_MAX_FROM_START_M) : null;
-      const prefix = usable && !onPath ? homePrefix(r, { sel }) : null;
+      const o = usable && homeMode && !onPath && home ? { lat: home.lat, lon: home.lon } : null;
+      const prefix = usable && !onPath && homeMode ? homePrefix(r) : null;
       if (prefix && prefix.osrm) osrm = true;
       L1.leg.setLatLngs(!sel && prefix ? prefix : []).addTo(S.map);
       // 안내 모드 + 내 위치 기준인데 아직 경로 위가 아님: 내 위치 → 경로 첫 지점 점선 (집 연결선은 아님)

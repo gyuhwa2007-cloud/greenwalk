@@ -546,17 +546,25 @@
       check("GPS 1.5km: 첫 지점에서 1.4km → GPS 거리 사용", C.gpsNearRoute(path, { lat: 37.54949 + dLat(1400), lon: 126.83625 }, 1500));
       check("GPS 1.5km: 1.6km → GPS 안 씀(config 거리), GPS 없음 → 안 씀",
         !C.gpsNearRoute(path, { lat: 37.54949 + dLat(1600), lon: 126.83625 }, 1500) && !C.gpsNearRoute(path, null, 1500));
-      // 내 위치 기준 판단 + 이유 (설정 "내 위치" 줄): 정확도 기준은 화면마다 다름 (경로 카드 60m, 안내 100m)
-      const t0 = 1e12, at = (m, acc, t) => ({ lat: 37.54949 + dLat(m), lon: 126.83625, acc, t: t === undefined ? t0 : t });
-      const gb = (pos, accM, now) => C.gpsBasis(pos, now || t0, path, { accM, staleMs: 30000, maxM: 1500 });
-      const b80 = gb(at(500, 80), 60), g80 = gb(at(500, 80), 100);
-      check("내 위치 기준: 정확도 80m · 시작점 500m → 경로 카드(60m)는 'accuracy', 안내(100m)는 'ok'",
-        b80.reason === "accuracy" && !b80.usable && b80.acc === 80 && Math.abs(b80.distM - 500) <= 2 && g80.reason === "ok" && g80.usable, J([b80, g80]));
-      check("내 위치 기준: 1.6km → 'far'(위치는 씀), 위치 없음 → 'none', 31초 전 위치 → 'stale'",
-        gb(at(1600, 10), 60).reason === "far" && gb(at(1600, 10), 60).usable && gb(null, 60).reason === "none" &&
-        gb(at(500, 10, t0 - 31000), 60).reason === "stale" && gb(at(500, 10, t0 - 31000), 60).ageS === 31);
-      check("멀 때 안내 문구: '경로에서 3.0km 떨어져 있어요 · 가까이 가면 내 위치로 안내해요'",
-        C.farText(3000) === "경로에서 3.0km 떨어져 있어요 · 가까이 가면 내 위치로 안내해요" && C.farText(1549) === "경로에서 1.5km 떨어져 있어요 · 가까이 가면 내 위치로 안내해요");
+      // 안내시작: GPS 가 집과 교회 "사이"일 때만 (집 200m 안, 또는 어떤 경로든 전체 선 150m 안), 정확도 100m 이내
+      const t0 = 1e12, home0 = { lat: 37.5562, lon: 126.8418 };
+      const full = [[home0.lat, home0.lon]].concat(path);                       // 집 → (직선) → 경로 → 교회
+      const gs = (pos) => C.guideStartCheck(pos, t0, home0, [full], { accM: 100, staleMs: 30000, homeRadiusM: 200, corridorM: 150 });
+      const dLonM = (m) => m / (111320 * Math.cos(37.55 * Math.PI / 180));
+      const midLine = [(37.54949 + 37.5459) / 2, (126.83625 + 126.8365) / 2];
+      check("선까지 거리: 선 위 0m, 옆으로 100m → 약 100m, 선이 없으면 Infinity",
+        near(C.distToLineM({ lat: midLine[0], lon: midLine[1] }, path), 0, 0.5) &&
+        Math.abs(C.distToLineM({ lat: 37.548, lon: 126.83625 - dLonM(100) }, [[37.5495, 126.83625], [37.546, 126.83625]]) - 100) < 1 &&
+        C.distToLineM({ lat: 37.5, lon: 126.8 }, []) === Infinity);
+      check("안내시작 '사이': 집 150m(정확도 80m) → 됨, 경로 선 옆 120m → 됨",
+        gs({ lat: home0.lat + dLat(150), lon: home0.lon, acc: 80, t: t0 }).ok &&
+        gs({ lat: 37.548, lon: 126.83625 - dLonM(120), acc: 10, t: t0 }).ok);
+      const out3 = gs({ lat: 37.548, lon: 126.83625 - dLonM(3000), acc: 10, t: t0 });
+      check("안내시작 '사이' 아님: 경로에서 3km → 'outside' + 거리", !out3.ok && out3.reason === "outside" && Math.abs(out3.distM - 3000) < 30, J(out3));
+      check("안내시작: GPS 없음 'none', 정확도 120m 'accuracy', 31초 전 'stale' → 시작 안 함",
+        gs(null).reason === "none" && gs({ lat: home0.lat, lon: home0.lon, acc: 120, t: t0 }).reason === "accuracy" &&
+        gs({ lat: home0.lat, lon: home0.lon, acc: 10, t: t0 - 31000 }).reason === "stale" &&
+        !gs(null).ok && CFG.GUIDE_HOME_RADIUS_M === 200 && CFG.GUIDE_CORRIDOR_M === 150 && CFG.GPS_GUIDE_ACCURACY_M === 100);
       const rt = { id: "H", name: "경로 H", path, segments: [
         { type: "walk", label: "출발", distance_m: 600 }, { type: "crosswalk", key: "k", crosswalk_id: 1, direction: "X", length_m: 10, lat: 37.54949, lon: 126.8363 },
         { type: "walk", label: "→교회", distance_m: 100 }] };
@@ -674,16 +682,22 @@
       check("골목길: 응답 [lon, lat] → [lat, lon]", J(C.parseOsrmLine(ob)) === J([[37.5562, 126.8418], [37.553, 126.84], [37.5495, 126.8363]]));
       check("골목길: 실패·이상한 응답 → null (직선 점선)", C.parseOsrmLine({ code: "NoRoute" }) === null && C.parseOsrmLine(null) === null &&
         C.parseOsrmLine({ code: "Ok", routes: [{ geometry: { coordinates: [[1, 2]] } }] }) === null);
-      const starts = [[37.54949, 126.83625], [37.54949, 126.83625], [37.551, 126.8362]];
-      const st0 = { home: { lat: 37.5562, lon: 126.8418 }, legs: { [C.legKey(starts[0])]: [[1, 2], [3, 4]] } };
-      check("골목길: 같은 집이면 아직 없는 시작점만, 집이 바뀌면 전부 (같은 시작점은 한 번)",
-        J(C.legsToFetch(st0, { lat: 37.5562, lon: 126.8418 }, starts)) === J([starts[2]]) &&
-        C.legsToFetch(st0, { lat: 37.56, lon: 126.84 }, starts).length === 2 && C.legsToFetch(st0, null, starts).length === 0 &&
-        C.legKey(starts[0]) === "37.549490,126.836250");
-
-      check("골목길 자동 다시 받기: 실패(null)·없는 시작점도, 하루 3번까지",
-        J(C.legsToFetch({ home: st0.home, legs: { [C.legKey(starts[0])]: null } }, st0.home, starts, { includeFailed: true })) === J([starts[0], starts[2]]) &&
-        C.legsToFetch({ home: st0.home, legs: { [C.legKey(starts[0])]: null } }, st0.home, starts).length === 1 &&
+      // 골목길 저장: 시작점 이름별 { at: 받을 때 시작점 좌표, line } — POINTS 를 고쳐 좌표가 바뀌면 다시 받음
+      const starts = [{ name: "③W", at: [37.54949, 126.83615] }, { name: "③W", at: [37.54949, 126.83615] }, { name: "②W", at: [37.5508, 126.8362] }];
+      const h0 = { lat: 37.5562, lon: 126.8418 };
+      const st0 = { home: h0, legs: { "③W": { at: [37.54949, 126.83615], line: [[1, 2], [3, 4]] } } };
+      const names = (list) => list.map((x) => x.name + ":" + x.why).join(",");
+      check("골목길: 같은 집이면 아직 없는 시작점만('new'), 집이 바뀌면 전부, 같은 시작점은 한 번",
+        names(C.legsToFetch(st0, h0, starts)) === "②W:new" && C.legsToFetch(st0, { lat: 37.56, lon: 126.84 }, starts).length === 2 &&
+        C.legsToFetch(st0, null, starts).length === 0);
+      const moved = { home: h0, legs: { "③W": { at: [37.54949, 126.83625], line: [[1, 2], [3, 4]] }, "②W": { at: [37.5508, 126.8362], line: [[1, 2]] } } };
+      check("골목길: 시작점 좌표가 바뀌면(POINTS 수정) 'moved' → 다시 받음", names(C.legsToFetch(moved, h0, starts)) === "③W:moved");
+      check("골목길: 예전 저장(좌표 키 \"37.549490,126.836250\")은 이름으로 못 찾음 → 'new' 로 다시 받음",
+        names(C.legsToFetch({ home: h0, legs: { "37.549490,126.836250": [[1, 2]] } }, h0, starts)) === "③W:new,②W:new");
+      check("골목길 자동 다시 받기: 실패(line null)는 includeFailed 일 때만 'failed', 하루 3번까지",
+        names(C.legsToFetch({ home: h0, legs: { "③W": { at: starts[0].at, line: null }, "②W": { at: starts[2].at, line: [[1, 2]] } } }, h0, starts, { includeFailed: true })) === "③W:failed" &&
+        C.legsToFetch({ home: h0, legs: { "③W": { at: starts[0].at, line: null }, "②W": { at: starts[2].at, line: [[1, 2]] } } }, h0, starts).length === 0 &&
+        C.sameStart([1, 2], [1, 2]) && !C.sameStart([1, 2], [1, 2.000001]) &&
         C.legsRetryAllowed(null, "2026-12-10", 3) && C.legsRetryAllowed({ date: "2026-12-10", count: 2 }, "2026-12-10", 3) &&
         !C.legsRetryAllowed({ date: "2026-12-10", count: 3 }, "2026-12-10", 3) && C.legsRetryAllowed({ date: "2026-12-09", count: 3 }, "2026-12-10", 3));
 
@@ -728,16 +742,7 @@
         check("골목길 정리: 집이 인도선 동쪽이면 손대지 않음", J(C.cleanLeg([[st[0], LW + 0.001], st], st, SW)) === J([[st[0], LW + 0.001], st]));
       }
 
-      // 걸은 길 기록
-      let rec = [];
-      rec = C.addRecordPoint(rec, { lat: 37.55, lon: 126.84, acc: 10, t: 1000 });
-      rec = C.addRecordPoint(rec, { lat: 37.551, lon: 126.84, acc: 10, t: 3000 });   // 5초 안 → 버림
-      rec = C.addRecordPoint(rec, { lat: 37.552, lon: 126.84, acc: 45, t: 9000 });   // 정확도 30m 넘음 → 버림
-      rec = C.addRecordPoint(rec, { lat: 37.553, lon: 126.84, acc: 25, t: 9000 });
-      check("걸은 길 기록: 5초마다, 정확도 30m 이내만", rec.length === 2 && rec[1][0] === 37.553 && rec[1][2] === 9000, J(rec));
-      const walk = [[37.552, 126.837, 0], [37.551, 126.8365, 5000], [37.54952, 126.83621, 10000], [37.548, 126.8362, 15000]];
-      const part = C.recordToRoute(walk, path[0], 30);
-      check("걸은 길 기록: 집 → 강서로(경로 첫 지점 30m 안) 부분만 그림", part.length === 3 && part[2][0] === 37.54952, J(part));
+      check("걸은 길 기록 기능 없음 (계산 모듈에 기록 함수 없음)", typeof C.addRecordPoint === "undefined" && typeof C.recordToRoute === "undefined");
 
       // 도착
       check("도착: 교회 30m 안이면 도착, 밖이면 아님", C.isArrived({ lat: CFG.church.lat + 0.0002, lon: CFG.church.lon }, CFG.church, 30) &&
@@ -788,13 +793,22 @@
       check("골목길: OSRM 은 ui.js 의 fetchHomeLegs 한 곳에서만, 집 저장·다시 받기·빠진 시작점 때만 (출발하기·안내 아님)",
         (a.match(/C\.osrmFootUrl\(/g) || []).length === 1 && /async function depart\(\)[\s\S]*?\n  \}/.exec(a)[0].indexOf("fetchHomeLegs") === -1 &&
         !/maybePoll[\s\S]{0,40}fetchHomeLegs/.test(a));
-      check("골목길: 앱을 열 때 조용히 다시 받기(하루 3번), '다시 받기' 버튼 없음, 그릴 때 정리(cleanLeg)",
+      check("골목길: 앱을 열 때 조용히 받기(시작점이 바뀌었거나 없으면 바로, 실패만 있으면 하루 3번), '다시 받기' 버튼 없음, 그릴 때 정리",
         /retryHomeLegsOnOpen\(\);/.test(a) && /legsRetryAllowed\(rec, today, LEG_RETRY_PER_DAY\)/.test(a) &&
-        !/btn-legs-refetch/.test(a + h) && /C\.cleanLeg\(line, start, CFG\.GANGSEO_SIDEWALK_W\)/.test(a));
+        /if \(todo\.every\(\(t\) => t\.why === "failed"\)\) \{/.test(a) && /store\.legs\[st\.name\] = \{ at: \[st\.at\[0\], st\.at\[1\]\], line \};/.test(a) &&
+        !/btn-legs-refetch/.test(a + h) && /C\.cleanLeg\(e\.line, start, CFG\.GANGSEO_SIDEWALK_W\)/.test(a));
       check("지도만 크게 보기: 경로 카드 화면에서만(안내 모드 끔), 빈 곳 click 만(두 번 누름·움직임 취소), 선·알약은 지도로 안 넘김",
         /if \(S\.phase !== "results" \|\| \$\("screen-main"\)\.hidden\) return;/.test(a) && /map\.on\("dblclick zoomstart movestart"/.test(a) &&
         /bubblingMouseEvents: false/.test(a) && /function setMode\(mode\) \{\s*S\.mode = mode;\s*setMapOnly\(false\);/.test(a) &&
         !/home-map[\s\S]{0,300}onMapTap/.test(a));
+      check("걸은 길 기록 삭제: 설정 스위치·시트·코드 없음, 앱을 열 때 greenwalk.walkRecord·recordOn 지움",
+        !/rec-on|rec-count|btn-rec-clear|data-sheet="record"|loadRecord|addRecordPoint/.test(a + h) &&
+        /localStorage\.removeItem\("greenwalk\.walkRecord"\);\s*localStorage\.removeItem\("greenwalk\.recordOn"\);/.test(a));
+      check("안내 시작 전에는 GPS 를 계산에 안 씀(집에서 출발), 카드에 '집 출발 기준' 태그 없음",
+        /function calcPos\(\) \{\s*if \(S\.phase !== "guide"\) \{ S\.gpsLost = false; return null; \}/.test(a) && !/tag">집 출발 기준/.test(a));
+      check("안내시작은 집과 교회 사이에서만 (guideCheck → 안 되면 알림, 시작 안 함)",
+        /\$\("btn-guide-start"\)\.addEventListener\("click", \(\) => \{\s*\/\/[^\n]*\n\s*const chk = guideCheck\(\);\s*if \(!chk\.ok\) \{/.test(a) &&
+        a.includes("집과 교회 사이에서 안내를 시작할 수 있어요 · 지금 경로에서 ${kmText(chk.distM)}") && a.includes('"위치를 찾는 중이에요"'));
       check("지도 출처: '경로: OSRM / FOSSGIS' 는 골목길 선(OSRM)을 그릴 때만 (#map-credit)",
         /id="map-credit"[^>]*hidden>경로: OSRM \/ FOSSGIS<\/div>/.test(h) && /setCredit\(osrm\);/.test(a) &&
         /<li>골목길 경로: OSRM \/ FOSSGIS \(routing\.openstreetmap\.de\)<\/li>/.test(h) && /addAttribution\(OSRM_CREDIT\)/.test(a) &&

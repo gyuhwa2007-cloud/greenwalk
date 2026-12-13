@@ -1,7 +1,7 @@
 /*
  * 이 파일이 하는 일: 화면 — 첫 화면(출발하기) → 실시간 확인 중 → 경로 카드 → 안내 모드, 설정, 1초마다 계산·그리기, 앱 시작
  *  - 공통 상태(S)와 화면 도우미를 window.GreenWalkApp 에 두고 map.js(지도) · poll.js(실시간 요청)와 함께 씀
- *  - 집 위치·걸은 길 기록은 이 휴대폰 localStorage 에만 저장하고 어떤 서버로도 보내지 않음
+ *  - 집 위치는 이 휴대폰 localStorage 에만 저장하고 어떤 서버로도 보내지 않음
  *    (주소로 찾기만 주소 글자를 OpenStreetMap Nominatim 에 한 번 보냄, 주소 글자는 저장하지 않음.
  *     집 저장 때 한 번 OSRM 도보 길찾기에 집·시작점 좌표만 보내 골목길 선을 받아 localStorage 에 둠)
  *  - "뛰세요" 안내는 없음
@@ -18,8 +18,6 @@
     code: "greenwalk.accessCode",
     guideM: "greenwalk.guideStartM",
     home: "greenwalk.home",           // { lat, lon } 만 (주소 글자 없음)
-    record: "greenwalk.walkRecord",   // [[lat, lon, t], ...] 걸은 길
-    recordOn: "greenwalk.recordOn",   // "1" = 기록 켬
     voice: "greenwalk.voice",         // "0" = 음성 끔 (기본 켬)
     legs: "greenwalk.homeLegs",       // { home, legs: { "lat,lon": [[lat, lon]...] | null } } 집 → 시작점 골목길
     legsRetry: "greenwalk.legsRetry", // { date, count } 앱을 열 때 골목길 자동 다시 받기 (하루 3번까지)
@@ -145,18 +143,17 @@
     S.homeKey = "";
     return true;
   }
-  function loadRecord() {
-    try { const v = JSON.parse(localStorage.getItem(KEYS.record)); return Array.isArray(v) ? v : []; } catch { return []; }
-  }
   function loadLegs() {
     try { const v = JSON.parse(localStorage.getItem(KEYS.legs)); return v && v.legs ? v : null; } catch { return null; }
   }
-  /** 경로 시작점들 (A·B·C = ③ 서쪽 끝, D = ②, E = ①) */
-  const routeStarts = () => ROUTES.filter((r) => r.path && r.path.length).map((r) => r.path[0]);
+  /** 경로 시작점들: 이름(③W·②W·①W) + 지금 config 좌표 (A·B·C = ③W, D = ②W, E = ①W) */
+  const routeStarts = () => ROUTES.filter((r) => r.path && r.path.length && r.pathNames)
+    .map((r) => ({ name: r.pathNames[0], at: r.path[0] }));
 
   /**
    * 집 → 각 경로 시작점 골목길을 OSRM 도보 길찾기로 받음 (시작점마다 1번, 5초 넘으면 포기 → 직선 점선)
-   *  force: 집을 새로 저장함 → 전부 다시. 아니면 아직 없거나 실패한(직선 점선) 시작점만 (앱을 열 때, 하루 3번까지)
+   *  force: 집을 새로 저장함 → 전부 다시. 아니면 없거나·시작점 좌표가 바뀌었거나·실패한(직선 점선) 시작점만
+   *  저장: 시작점 이름별 legs["③W"] = { at: 받을 때의 시작점 좌표, line } (POINTS 를 고쳐 좌표가 바뀌면 다시 받음)
    *  보내는 것은 집·시작점 좌표뿐, 받은 선은 localStorage 에만. 출발하기·안내 때는 부르지 않음. 사용자 안내 없이 조용히
    * @returns {Promise<{got, total}|null>}
    */
@@ -166,6 +163,9 @@
     if (!home || legsBusy) return null;
     let store = loadLegs();
     if (force || !store || !C.sameHome(store.home, home)) store = { home, legs: {} };
+    // 예전 저장(좌표 키)·없어진 시작점은 버림
+    const names = new Set(routeStarts().map((x) => x.name));
+    store = { home: store.home, legs: Object.fromEntries(Object.entries(store.legs).filter(([k]) => names.has(k))) };
     const todo = C.legsToFetch(store, home, routeStarts(), { includeFailed: true });
     if (!todo.length) return null;
     legsBusy = true;
@@ -175,12 +175,12 @@
         const ctl = new AbortController();
         const timer = setTimeout(() => ctl.abort(), LEG_TIMEOUT_MS);
         try {
-          const res = await fetch(C.osrmFootUrl(home, st), { signal: ctl.signal, cache: "no-store" });
+          const res = await fetch(C.osrmFootUrl(home, st.at), { signal: ctl.signal, cache: "no-store" });
           const pts = res.ok ? C.parseOsrmLine(await res.json()) : null;
-          if (pts) line = [[home.lat, home.lon], ...pts, [st[0], st[1]]];
+          if (pts) line = [[home.lat, home.lon], ...pts, [st.at[0], st.at[1]]];
         } catch { /* 실패·5초 넘음 → 직선 점선 */ }
         clearTimeout(timer);
-        store.legs[C.legKey(st)] = line;
+        store.legs[st.name] = { at: [st.at[0], st.at[1]], line };
       }
       if (C.sameHome(loadHome(), home)) {
         try { localStorage.setItem(KEYS.legs, JSON.stringify(store)); } catch { /* 저장 공간 부족 */ }
@@ -191,27 +191,44 @@
       S.homeKey = "";
     }
     const vals = Object.values(store.legs);
-    return { got: vals.filter(Boolean).length, total: vals.length };
+    return { got: vals.filter((v) => v && v.line).length, total: vals.length };
   }
-  /** 앱을 열 때: 골목길이 없거나 실패(직선 점선)한 시작점이 있으면 조용히 한 번 다시 받기 (하루 3번까지) */
+  /**
+   * 앱을 열 때 조용히 골목길 받기:
+   *  저장이 없거나 시작점 좌표가 바뀐(POINTS 수정) 시작점이 있으면 → 하루 제한 없이 바로
+   *  실패(직선 점선)한 시작점만 있으면 → 하루 3번까지
+   */
   function retryHomeLegsOnOpen() {
     const home = loadHome();
-    if (!home || !C.legsToFetch(loadLegs(), home, routeStarts(), { includeFailed: true }).length) return;
-    let rec = null;
-    try { rec = JSON.parse(localStorage.getItem(KEYS.legsRetry)); } catch { rec = null; }
-    const today = C.kstDateString(Date.now());
-    if (!C.legsRetryAllowed(rec, today, LEG_RETRY_PER_DAY)) return;
-    localStorage.setItem(KEYS.legsRetry, JSON.stringify(C.addCallCount(rec, today, 1)));
+    const todo = home ? C.legsToFetch(loadLegs(), home, routeStarts(), { includeFailed: true }) : [];
+    if (!todo.length) return;
+    if (todo.every((t) => t.why === "failed")) {
+      let rec = null;
+      try { rec = JSON.parse(localStorage.getItem(KEYS.legsRetry)); } catch { rec = null; }
+      const today = C.kstDateString(Date.now());
+      if (!C.legsRetryAllowed(rec, today, LEG_RETRY_PER_DAY)) return;
+      localStorage.setItem(KEYS.legsRetry, JSON.stringify(C.addCallCount(rec, today, 1)));
+    }
     fetchHomeLegs(false);
   }
-  /** 지도용: 이 시작점까지 저장된 골목길, 강서로 차도 안으로 들어간 부분을 정리해서 (없거나 실패면 null → 직선 점선) */
-  function homeLeg(start) {
+  /**
+   * 지도용: 이 경로 시작점(이름)까지 저장된 골목길, 강서로 차도 안으로 들어간 부분을 정리해서
+   * 없거나·실패했거나·받을 때와 시작점 좌표가 다르면 null → 직선 점선
+   */
+  function homeLeg(route) {
     const st = S.legs;
-    if (!st || !C.sameHome(st.home, loadHome())) return null;
-    const line = st.legs[C.legKey(start)];
-    return line ? C.cleanLeg(line, start, CFG.GANGSEO_SIDEWALK_W) : null;
+    if (!st || !route || !route.pathNames || !C.sameHome(st.home, loadHome())) return null;
+    const start = route.path[0];
+    const e = st.legs[route.pathNames[0]];
+    if (!e || !e.line || !C.sameStart(e.at, start)) return null;
+    return C.cleanLeg(e.line, start, CFG.GANGSEO_SIDEWALK_W);
   }
-  const recordOn = () => localStorage.getItem(KEYS.recordOn) === "1";
+  /** 경로 전체 선: 집 → 골목길(없으면 직선) → 강서로 경로 → 교회 (안내 시작 "사이" 판단용) */
+  function fullLine(route) {
+    const home = loadHome();
+    const leg = homeLeg(route);
+    return (leg || (home ? [[home.lat, home.lon]] : [])).concat(route.path);
+  }
   const voiceOn = () => localStorage.getItem(KEYS.voice) !== "0";
   function sourceText(sp) {
     if (!sp) return "";
@@ -293,11 +310,7 @@
     $("v-fast").textContent = kmhText(sp.fast);
     $("set-voice").checked = voiceOn();
     $("v-guidem").textContent = `${loadGuideM()} m`;
-    $("rec-on").checked = recordOn();
     $("v-code").textContent = loadCode() ? "저장됨" : "없음";
-    const recN = `${loadRecord().length}개 지점`;
-    $("rec-count").textContent = recN;
-    $("rec-detail").textContent = recN;
     const passed = S.passed.length ? S.passed.map((k) => CFG.crosswalks[k].short).join(", ") : "없음";
     $("passed-list").textContent = S.passed.length ? `${S.passed.length}곳` : "없음";
     $("passed-detail").textContent = passed;
@@ -315,7 +328,7 @@
 
   // ── 아래에서 올라오는 시트 (줄을 누르면 그 줄 내용만) ──
   const SHEET_TITLES = { home: "집 위치", guidem: "안내 시작 거리", code: "비밀 코드",
-    data: "신호 데이터", passed: "건넌 횡단보도", record: "걸은 길 저장값", help: "화면 보는 법" };
+    data: "신호 데이터", passed: "건넌 횡단보도", help: "화면 보는 법" };
   let sheetKind = "", sheetSeq = 0;
   function openSheet(kind, opts) {
     sheetKind = kind;
@@ -467,16 +480,6 @@
     closeSheetSoon();
   });
 
-  // ── 걸은 길 기록 (휴대폰에만) ──
-  $("rec-on").addEventListener("change", () => {
-    localStorage.setItem(KEYS.recordOn, $("rec-on").checked ? "1" : "0");
-    renderSettings();
-  });
-  $("btn-rec-clear").addEventListener("click", () => {
-    localStorage.removeItem(KEYS.record);
-    S.homeKey = "";
-    renderSettings();
-  });
 
   // 안내 시작 거리
   $("btn-guide-save").addEventListener("click", () => {
@@ -641,12 +644,6 @@
       S.samples.push({ t: S.pos.t, lat, lon });
       S.samples = C.pruneSamples(S.samples, S.pos.t, CFG.IDLE_WINDOW_MS);
     }
-    // 걸은 길 기록: 켜 두었을 때만, 5초마다, 정확도 30m 이내 (localStorage 에만)
-    if (recordOn()) {
-      const cur = loadRecord();
-      const next = C.addRecordPoint(cur, S.pos, { minMs: 5000, maxAcc: GPS_MAX_ACCURACY_M });
-      if (next !== cur) { try { localStorage.setItem(KEYS.record, JSON.stringify(next)); } catch { /* 저장 공간 부족 */ } }
-    }
     if (acc > GPS_MAX_ACCURACY_M) return;
     // 교회 30m 안 → 도착 (안내 모드 자동 종료)
     if (S.phase === "guide" && C.isArrived(S.pos, CFG.church, CFG.ARRIVE_RADIUS_M)) { arrive(); return; }
@@ -674,35 +671,42 @@
     return p && p.acc <= posAccLimit() && Date.now() - p.t < GPS_STALE_MS ? p : null;
   }
   /**
-   * 계산·지도에 쓰는 위치. 안내 모드에서 GPS 를 잃으면 마지막 위치로 계산을 유지 (S.gpsLost → "위치 찾는 중" 작게)
+   * 계산·지도에 쓰는 위치: 안내 모드에서만 GPS (안내 시작 전에는 null = 집에서 출발로 계산, GPS 는 지도에 점만)
+   * 안내 중 GPS 를 잃으면 마지막 위치로 계산을 유지 (S.gpsLost → "위치 찾는 중" 작게)
    */
   function calcPos() {
+    if (S.phase !== "guide") { S.gpsLost = false; return null; }
     const p = usablePos();
-    if (S.phase !== "guide") { S.gpsLost = false; return p; }
     if (p) { S.guideLastPos = p; S.gpsLost = false; return p; }
     S.gpsLost = !!S.guideLastPos;
     return S.guideLastPos || null;
   }
-  /** 설정 "내 위치": GPS 정확도 · 시작점까지 거리 + 내 위치 기준이 아닌 이유 한 줄 */
+  /**
+   * 설정 "내 위치": GPS 정확도 · 가장 가까운 경로 선까지 거리 + 안내를 시작할 수 있는지 한 줄
+   * (안내 시작 전 계산은 늘 집에서 출발이라 GPS 는 안내시작 때만 씀)
+   */
   function renderGpsInfo() {
-    const path = (S.lastSel && S.lastSel.route.path) ||
-      ROUTES.map((r) => r.path).sort((a, b) => (S.pos ? C.haversineMeters(S.pos.lat, S.pos.lon, a[0][0], a[0][1]) -
-        C.haversineMeters(S.pos.lat, S.pos.lon, b[0][0], b[0][1]) : 0))[0];
-    const lim = posAccLimit();
-    const b = C.gpsBasis(S.pos, Date.now(), path, { accM: lim, staleMs: GPS_STALE_MS, maxM: CFG.GPS_MAX_FROM_START_M });
-    setText($("v-gps"), b.reason === "none" ? "GPS 정확도 - · 시작점까지 -"
-      : `GPS 정확도 ${b.acc}m · 시작점까지 ${b.distM}m`);
-    const km = (CFG.GPS_MAX_FROM_START_M / 1000).toFixed(1);
+    const b = guideCheck();
+    setText($("v-gps"), b.reason === "none" ? "GPS 정확도 - · 경로까지 -"
+      : `GPS 정확도 ${b.acc}m · 경로까지 ${Number.isFinite(b.distM) ? b.distM + "m" : "-"}`);
     setText($("v-gps-why"), {
-      none: S.gpsError ? "위치 권한 없음 → 집 출발 기준" : "위치 없음 → 집 출발 기준",
-      accuracy: `정확도 ${lim}m 초과 → 집 출발 기준`,
-      stale: `${b.ageS}초째 새 위치 없음 → 집 출발 기준`,
-      far: `시작점 ${km}km 초과 → 집 출발 기준`,
-      ok: "내 위치 기준",
+      none: S.gpsError ? "위치 권한 없음" : "위치를 찾는 중이에요",
+      accuracy: `정확도 ${CFG.GPS_GUIDE_ACCURACY_M || 100}m 초과 · 위치를 찾는 중`,
+      stale: "새 위치 없음 · 위치를 찾는 중",
+      outside: "집과 교회 사이 아님",
+      ok: "안내 시작 가능",
     }[b.reason]);
   }
-  /** GPS 위치가 이 경로 첫 지점 1.5km 안인지 (아니면 config 거리 = "집 출발 기준") */
-  const nearRoute = (path, pos) => C.gpsNearRoute(path, pos, CFG.GPS_MAX_FROM_START_M);
+  /** 이 위치를 경로 계산에 쓰는지: 안내 중(calcPos 가 위치를 줄 때)이면 늘 내 위치 기준 */
+  const nearRoute = (path, pos) => !!pos;
+  /** 안내를 시작해도 되는지 (GPS 정확도 100m 이내 + 집과 교회 사이) */
+  function guideCheck() {
+    return C.guideStartCheck(S.pos, Date.now(), loadHome(), ROUTES.map(fullLine), {
+      accM: CFG.GPS_GUIDE_ACCURACY_M || 100, staleMs: GPS_STALE_MS,
+      homeRadiusM: CFG.GUIDE_HOME_RADIUS_M || 200, corridorM: CFG.GUIDE_CORRIDOR_M || 150 });
+  }
+  /** "지금 경로에서 1.2km" */
+  const kmText = (m) => `${(Math.max(0, m) / 1000).toFixed(1)}km`;
 
   $("btn-reset-progress").addEventListener("click", () => {
     S.passed = [];
@@ -728,7 +732,7 @@
     const pos = calcPos();
     const opts = { marginSec: CFG.SAFETY_MARGIN_SEC, modelFor: M.modelFor };
     return C.sortResults(ROUTES.map((route) => {
-      // GPS 위치가 경로 첫 지점에서 1.5km 넘게 떨어져 있으면 GPS 거리 대신 config 거리 (집 출발 기준)
+      // 안내 시작 전: 집에서 출발(config 거리) / 안내 중: 내 위치 → 다음 횡단보도 (GPS 직선거리 × 1.2)
       const near = nearRoute(route.path, pos);
       const rem = C.remainingRoute(route, S.passed, near ? pos : null, CFG.church, CFG.GPS_DISTANCE_FACTOR);
       if (rem.invalid) {
@@ -737,8 +741,6 @@
       const r = C.computeRoute(rem.route, sp.normal.mps, nowSod, opts);
       r.rem = rem;
       r.homeBased = !near;
-      r.gpsFar = !!pos && !near;
-      r.farM = r.gpsFar ? C.haversineMeters(pos.lat, pos.lon, route.path[0][0], route.path[0][1]) : null;
       return r;
     }));
   }
@@ -768,7 +770,7 @@
     }
     if (D == null) {
       return { kind: "nogps", tone: "gray", text: "평소 속도로 출발하세요",
-        sub: route.gpsFar ? C.farText(route.farM) : S.gpsError ? "위치 권한 없음" : "위치 찾는 중" };
+        sub: S.gpsError ? "위치 권한 없음" : "위치 찾는 중" };
     }
     const sub = `${next.short} · ${Math.round(D)} m`;
     if (D > loadGuideM()) return { kind: "far", tone: "gray", text: "평소처럼 걸어가세요", sub };
@@ -853,7 +855,9 @@
 
   /** 아래 경로 카드: 추천이 맨 앞, 누르면 선택 */
   function renderSheet(results, best, selId) {
-    const n = sheetNotice();
+    // 안내시작을 못 했을 때의 알림은 5초 동안 먼저 보여 줌
+    const blocked = S.guideBlock && Date.now() < S.guideBlock.until ? ["warn", S.guideBlock.text] : null;
+    const n = blocked || sheetNotice();
     if (n) showMsg($("sheet-msg"), n[1], n[0]); else showMsg($("sheet-msg"), "", "");
     setText($("sheet-info"), S.allNoinfo ? "신호 정보가 부족해요 · 걸으면서 실시간으로 안내해요" : "");
     $("live-fail").hidden = !(S.liveFailed && S.phase === "results");
@@ -869,8 +873,7 @@
       }
       const isBest = !!best && r.route.id === best.route.id;
       const s = C.routeSummary(r, isBest);
-      const tags = (s.homeBased ? '<span class="tag">집 출발 기준</span>' : "") +
-        (s.unknownTime ? '<span class="tag">신호 시간 모름</span>' : s.noinfo ? '<span class="tag">정보 없음 포함</span>' : "");
+      const tags = (s.unknownTime ? '<span class="tag">신호 시간 모름</span>' : s.noinfo ? '<span class="tag">정보 없음 포함</span>' : "");
       return `<button class="rcard${r.route.id === selId ? " sel" : ""}" data-route="${esc(r.route.id)}" role="option" aria-selected="${r.route.id === selId}">
         <div class="rc-label${isBest ? " best" : ""}">${esc(s.title)}</div>
         <div class="rc-time">${A.ICON_WALKER}<b>${s.minutes}</b><span>분</span></div>
@@ -924,6 +927,15 @@
     else setTimeout(fitSelected, 50);
   }
   $("btn-guide-start").addEventListener("click", () => {
+    // 안내는 집과 교회 "사이"에서만 시작 (GPS 정확도 100m 이내 + 집 200m 안 또는 경로 전체 선 150m 안)
+    const chk = guideCheck();
+    if (!chk.ok) {
+      S.guideBlock = { until: Date.now() + 5000, text: chk.reason === "outside"
+        ? `집과 교회 사이에서 안내를 시작할 수 있어요 · 지금 경로에서 ${kmText(chk.distM)}` : "위치를 찾는 중이에요" };
+      tick();
+      return;
+    }
+    S.guideBlock = null;
     // 안내 중에는 지금 선택한 경로로 고정
     const cur = document.querySelector(".rcard.sel");
     // 안내할 경로로 고정하고, 지도도 그 경로로 맞춤 (카드 화면에서 추천이 바뀌었으면 처음 맞춘 경로와 다를 수 있음)
@@ -1034,8 +1046,11 @@
     const next = sel.steps.find((s) => s.type === "crosswalk");
     const gKey = sel.route.id + ":" + (next ? next.key : "end");
     if (gKey !== S.guideKey) { S.guide = null; S.guideKey = gKey; }
-    S.guide = C.stabilizeGuidance(S.guide, guidanceFor(sel, nowSod, M, sp), nowMs, { holdMs: CFG.GUIDE_HOLD_MS });
+    const fresh = guidanceFor(sel, nowSod, M, sp);
+    S.guide = C.stabilizeGuidance(S.guide, fresh, nowMs, { holdMs: CFG.GUIDE_HOLD_MS });
     const g = S.guide.shown;
+    // 큰 안내 문구는 깜빡이지 않게 붙잡아 두지만, 아래 "다음 횡단보도 · ○○ m" 는 걷는 동안 매초 내 위치로
+    const sub = fresh.kind !== "nogps" && fresh.sub ? fresh.sub : g.sub;
     // 안내가 바뀌었을 때만 말하고 진동 (빨리 = 두 번)
     const cue = C.voiceCue(S.voice.lastKind, g);
     if (cue) {
@@ -1047,7 +1062,7 @@
     setHtml($("gp-signal"), next ? A.pillHtml(A.signalNow(CFG.crosswalks[next.key], nowSod, M), "pill big", "span") : "");
     // GPS 를 잃으면 마지막 계산 유지 + "위치 찾는 중" 작게
     const lost = S.gpsLost && g.kind !== "nogps" ? '<small class="gp-lost">위치 찾는 중</small>' : "";
-    setHtml($("gp-sub"), g.sub || lost ? `${A.ICON_WALKER}<span>${esc(g.sub || "")}</span>${lost}` : "");
+    setHtml($("gp-sub"), sub || lost ? `${A.ICON_WALKER}<span>${esc(sub || "")}</span>${lost}` : "");
   }
 
   $("btn-locate").addEventListener("click", () => {
@@ -1059,11 +1074,14 @@
   // map.js · poll.js 에서 쓰는 것
   Object.assign(A, {
     C, CFG, S, $, esc, showMsg, ROUTES, CW_KEYS,
-    loadCode, loadHome, loadRecord, homeLeg, clockNow, usablePos, calcPos, nearRoute, selectRoute,
+    loadCode, loadHome, homeLeg, clockNow, usablePos, calcPos, nearRoute, selectRoute, retryHomeLegsOnOpen,
   });
 
   // ───────────────────────── 시작 (map.js · poll.js 를 다 읽은 뒤) ─────────────────────────
   document.addEventListener("DOMContentLoaded", () => {
+    // 걸은 길 기록 기능은 없어짐 → 예전에 저장한 값 지우기
+    localStorage.removeItem("greenwalk.walkRecord");
+    localStorage.removeItem("greenwalk.recordOn");
     A.mapReady = A.initMap();
     startPositionWatch();
     renderVoiceBtn();

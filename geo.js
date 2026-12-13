@@ -37,30 +37,6 @@
   }
 
   /**
-   * 내 위치 기준으로 계산할 수 있는지와 그 이유 (설정 "내 위치" 줄, 안내 문구)
-   * pos: {lat, lon, acc, t} 또는 null, o: {accM 정확도 기준, staleMs, maxM 시작점 거리 기준}
-   * reason: "none"(위치 없음) / "accuracy"(정확도 기준 초과) / "stale"(새 위치 없음) / "far"(시작점에서 maxM 초과) / "ok"
-   * @returns {{acc, distM, ageS, reason, usable}}  usable = 위치를 쓸 수 있음(far 포함), 내 위치 기준은 reason === "ok"
-   */
-  function gpsBasis(pos, nowMs, path, o) {
-    const has = !!pos && Number.isFinite(pos.lat) && Number.isFinite(pos.lon);
-    const acc = has && Number.isFinite(pos.acc) ? Math.round(pos.acc) : null;
-    const distM = has && Array.isArray(path) && path.length
-      ? Math.round(haversineMeters(pos.lat, pos.lon, path[0][0], path[0][1])) : null;
-    const ageS = has && Number.isFinite(pos.t) ? Math.max(0, Math.round((nowMs - pos.t) / 1000)) : null;
-    let reason = "ok";
-    if (!has) reason = "none";
-    else if (!(pos.acc <= o.accM)) reason = "accuracy";
-    else if (!(nowMs - pos.t < o.staleMs)) reason = "stale";
-    else if (!(distM <= o.maxM)) reason = "far";
-    return { acc, distM, ageS, reason, usable: reason === "ok" || reason === "far" };
-  }
-  /** 시작점에서 멀 때 안내 문구: "경로에서 3.0km 떨어져 있어요 · 가까이 가면 내 위치로 안내해요" */
-  function farText(distM) {
-    return `경로에서 ${(Math.max(0, distM) / 1000).toFixed(1)}km 떨어져 있어요 · 가까이 가면 내 위치로 안내해요`;
-  }
-
-  /**
    * 지도에 그릴 선: GPS 위치가 경로 선에서 onPathM(기본 30m) 안이면 가장 가까운 점부터 실선,
    * 멀면 경로 전체를 실선으로 그리고 "현재 위치 → 첫 지점"을 점선으로.
    * path: [[lat, lon], ...], pos: {lat, lon} 또는 null
@@ -197,7 +173,7 @@
     return out;
   }
 
-  // ───────────────────────── 집 위치 · 걸은 길 기록 (휴대폰 안에서만 씀) ─────────────────────────
+  // ───────────────────────── 집 위치 (휴대폰 안에서만 씀) ─────────────────────────
 
   /** 집 좌표 검사 → {lat, lon} (소수 6자리) 또는 null. 주소 글자는 받지 않음 */
   function cleanHome(v) {
@@ -221,8 +197,10 @@
 
   // ── 집 → 경로 시작점 골목길 (OSRM 도보 길찾기, 집 저장 때 한 번 받아 localStorage 에만) ──
   const r6 = (x) => Math.round(Number(x) * 1e6) / 1e6;
-  /** 시작점 [lat, lon] → 저장 키 "37.549490,126.836250" */
-  function legKey(pt) { return Number(pt[0]).toFixed(6) + "," + Number(pt[1]).toFixed(6); }
+  /** 저장된 시작점 좌표와 지금 config 시작점 좌표가 같은지 (POINTS 를 고치면 달라짐 → 다시 받기) */
+  function sameStart(a, b) {
+    return Array.isArray(a) && Array.isArray(b) && Math.abs(a[0] - b[0]) < 1e-7 && Math.abs(a[1] - b[1]) < 1e-7;
+  }
   function sameHome(a, b) { return !!a && !!b && r6(a.lat) === r6(b.lat) && r6(a.lon) === r6(b.lon); }
   /** OSRM 도보 길찾기 주소: 좌표만 (lon,lat;lon,lat) */
   function osrmFootUrl(home, start) {
@@ -331,20 +309,27 @@
   }
 
   /**
-   * 아직 골목길을 받지 않은 시작점 (집이 바뀌었으면 전부, 같으면 저장에 없는 시작점만)
-   * opts.includeFailed: 받기에 실패한(null, 직선 점선) 시작점도 다시
+   * 골목길을 (다시) 받아야 하는 시작점. 저장은 시작점 이름별: legs["③W"] = { at: [lat, lon], line: [[lat, lon]...] | null }
+   * starts: [{ name: "③W", at: [lat, lon] }]
+   * why: "new"(저장 없음·집이 바뀜·예전 좌표 키 저장) / "moved"(시작점 좌표가 바뀜) → 바로 받기,
+   *      "failed"(받기 실패, 직선 점선) → opts.includeFailed 일 때만 (앱을 열 때 하루 3번까지)
+   * @returns {[{name, at, why}]}
    */
   function legsToFetch(store, home, starts, opts) {
     const failedToo = !!(opts && opts.includeFailed);
     if (!home) return [];
-    const same = store && store.legs && sameHome(store.home, home);
-    const seen = new Set();
-    return (starts || []).filter((st) => {
-      const k = legKey(st);
-      if (seen.has(k)) return false;
-      seen.add(k);
-      return !same || !(k in store.legs) || (failedToo && !store.legs[k]);
-    });
+    const same = !!store && !!store.legs && sameHome(store.home, home);
+    const seen = new Set(), out = [];
+    for (const st of starts || []) {
+      if (!st || !st.name || seen.has(st.name)) continue;
+      seen.add(st.name);
+      const e = same ? store.legs[st.name] : null;
+      const ok = e && typeof e === "object" && !Array.isArray(e) && Array.isArray(e.at);
+      if (!ok) out.push({ name: st.name, at: st.at, why: "new" });
+      else if (!sameStart(e.at, st.at)) out.push({ name: st.name, at: st.at, why: "moved" });
+      else if (failedToo && !e.line) out.push({ name: st.name, at: st.at, why: "failed" });
+    }
+    return out;
   }
 
   /** 앱을 열 때 골목길 자동 다시 받기: 하루(KST 날짜) max(3)번까지. record = { date, count } */
@@ -353,29 +338,40 @@
     return n < (max || 3);
   }
 
-  /** 걸은 길 기록에 점 하나 더하기: 정확도 maxAcc(30m) 이내, 앞 점과 minMs(5초) 이상 차이날 때만 */
-  function addRecordPoint(list, p, opts) {
-    const o = opts || {};
-    const arr = Array.isArray(list) ? list : [];
-    if (!p || !(p.acc <= (o.maxAcc || 30))) return arr;
-    const last = arr[arr.length - 1];
-    if (last && p.t - last[2] < (o.minMs || 5000)) return arr;
-    const next = arr.concat([[Math.round(p.lat * 1e6) / 1e6, Math.round(p.lon * 1e6) / 1e6, p.t]]);
-    const max = o.maxPoints || 3000;
-    return next.length > max ? next.slice(next.length - max) : next;
+  /** 위치에서 선(점들을 이은 선)까지 가장 가까운 거리(m). 선이 없으면 Infinity */
+  function distToLineM(pos, line) {
+    const pts = (line || []).filter((q) => Array.isArray(q) && Number.isFinite(q[0]) && Number.isFinite(q[1]));
+    if (!pos || !pts.length) return Infinity;
+    const xy = pts.map((q) => localXY(q[0], q[1], pos.lat, pos.lon)); // 내 위치 = (0, 0)
+    if (xy.length === 1) return Math.hypot(xy[0].x, xy[0].y);
+    let best = Infinity;
+    for (let i = 1; i < xy.length; i++) {
+      const a = xy[i - 1], b = xy[i];
+      const dx = b.x - a.x, dy = b.y - a.y, L2 = dx * dx + dy * dy;
+      const t = L2 ? Math.max(0, Math.min(1, -(a.x * dx + a.y * dy) / L2)) : 0;
+      best = Math.min(best, Math.hypot(a.x + dx * t, a.y + dy * t));
+    }
+    return best;
   }
 
-  /** 기록 중 "집 → 강서로(경로 첫 지점)" 부분: 처음으로 첫 지점 radiusM 안에 들어온 점까지 */
-  function recordToRoute(list, start, radiusM) {
-    const pts = (list || []).filter((q) => Array.isArray(q) && Number.isFinite(q[0]) && Number.isFinite(q[1]));
-    if (!start) return pts.map((q) => [q[0], q[1]]);
-    const r = radiusM || 30;
-    const out = [];
-    for (const q of pts) {
-      out.push([q[0], q[1]]);
-      if (haversineMeters(q[0], q[1], start[0], start[1]) <= r) break;
-    }
-    return out;
+  /**
+   * 안내를 시작해도 되는지: GPS 가 있고(정확도 accM 이내, staleMs 안) 집과 교회 "사이"에 있을 때만.
+   * 사이 = 집에서 homeRadiusM(200m) 안, 또는 어떤 경로든 전체 선(집 → 골목길 → 강서로 경로 → 교회)에서 corridorM(150m) 안
+   * lines: 경로마다 전체 선 [[lat, lon], ...]
+   * reason: "none"(위치 없음) / "accuracy"(정확도 초과) / "stale"(새 위치 없음) / "outside"(사이 아님) / "ok"
+   * @returns {{ok, reason, acc, distM, homeM}}  distM = 가장 가까운 경로 선까지(m)
+   */
+  function guideStartCheck(pos, nowMs, home, lines, o) {
+    const has = !!pos && Number.isFinite(pos.lat) && Number.isFinite(pos.lon);
+    const acc = has && Number.isFinite(pos.acc) ? Math.round(pos.acc) : null;
+    const distM = has ? Math.min(...(lines || []).map((l) => distToLineM(pos, l)), Infinity) : null;
+    const homeM = has && home ? haversineMeters(pos.lat, pos.lon, home.lat, home.lon) : Infinity;
+    let reason;
+    if (!has) reason = "none";
+    else if (!(pos.acc <= o.accM)) reason = "accuracy";
+    else if (!(nowMs - pos.t < o.staleMs)) reason = "stale";
+    else reason = homeM <= o.homeRadiusM || distM <= o.corridorM ? "ok" : "outside";
+    return { ok: reason === "ok", reason, acc, distM: distM === null || !Number.isFinite(distM) ? distM : Math.round(distM), homeM };
   }
 
   /** 교회(도착지)에서 radiusM(30m) 안에 들어왔는지 */
@@ -385,8 +381,9 @@
   }
 
   Object.assign(C, {
-    cleanHome, dashOrigin, cleanLeg, sidewalkLonAt, legKey, sameHome, osrmFootUrl, parseOsrmLine, legsToFetch, legsRetryAllowed, addRecordPoint, recordToRoute, isArrived,
-    haversineMeters, gpsNearRoute, gpsBasis, farText, pathFromPosition, updateCrossingTrack,
+    cleanHome, dashOrigin, cleanLeg, sidewalkLonAt, sameStart, sameHome, osrmFootUrl, parseOsrmLine, legsToFetch, legsRetryAllowed, isArrived,
+    distToLineM, guideStartCheck,
+    haversineMeters, gpsNearRoute, pathFromPosition, updateCrossingTrack,
     pruneSamples, isStationary, rectsOverlap, placeBubbles,
   });
 })(typeof window !== "undefined" ? window : globalThis);

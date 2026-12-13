@@ -250,7 +250,10 @@ window.GREENWALK_CONFIG = (function () {
   SAFETY_MARGIN_SEC: 5,          // 건널 수 있음 = 남은 초록 ≥ 길이 ÷ 평소 속도 + 이 값
   GPS_DISTANCE_FACTOR: 1.2,      // GPS 직선거리 보정
   GPS_GUIDE_ACCURACY_M: 100,     // 안내 모드에서는 GPS 정확도가 이 안이면 내 위치 기준 (경로 카드 화면은 60m)
-  GPS_MAX_FROM_START_M: 1500,    // GPS 위치가 경로 첫 지점에서 이보다 멀면 GPS 거리 대신 config 거리("집 출발 기준")
+  GPS_MAX_FROM_START_M: 1500,    // (지도) GPS 위치가 경로 첫 지점에서 이보다 멀면 경로 맞추기에 내 위치를 넣지 않음
+  // 안내 시작 전(첫 화면·경로 카드)은 항상 "집에서 출발" 로 계산. 안내시작은 집과 교회 "사이"에서만:
+  GUIDE_HOME_RADIUS_M: 200,      //   집에서 이 거리 안, 또는
+  GUIDE_CORRIDOR_M: 150,         //   어떤 경로든 전체 선(집 → 골목길 → 강서로 경로 → 교회)에서 이 거리 안
   GUIDE_START_M_DEFAULT: 100,    // 안내 시작 거리 기본값 (설정에서 바꿀 수 있음)
   POLL_INTERVAL_MS: 10000,        // 실시간 신호 요청 간격 (그 사이에는 1초씩 줄여 표시)
   POLL_VERIFIED_INTERVAL_MS: 60000, // 이어서 계산이 3번 연속 맞은 교차로는 이 간격으로만 확인
