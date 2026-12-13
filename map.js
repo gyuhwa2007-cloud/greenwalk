@@ -264,13 +264,16 @@
     if (!st || st.source === "none") return { tone: "gray", sec: null, noinfo: true };
     const sec = st.isGreen ? st.remaining : st.nextGreenStart - nowSod;
     return { tone: st.isGreen ? "green" : "red", sec: Math.max(0, Math.ceil(sec - 1e-6)), source: st.source,
-      estimated: model.stateCheck === "match" };   // 상태는 실시간과 맞고 숫자는 신호표 → 작게 "예상"
+      estimated: model.stateCheck === "match",   // 상태는 실시간과 맞고 숫자는 신호표 → 작게 "예상"
+      guessed: !!st.estimate };                   // 신호표의 채운 구간(관측 없음) → 작게 "추정"
   }
   /** 알약 안 글자: "23초" / 정보 없음 "–" / 시간 모름 "?" */
   const pillText = (s) => (s.noinfo ? "–" : s.unknown ? "?" : `${s.sec}초`);
-  /** 신호 알약 (색 점 + 남은 초, 상태만 맞춘 신호표 값이면 작게 "예상") — 지도 위 작은 것, 안내 카드의 큰 것 같이 씀 */
+  /** 알약 옆 작은 글자: 상태만 맞춘 신호표 값 "예상", 신호표의 채운 구간 "추정" */
+  const pillNote = (s) => (s.estimated ? "예상" : s.guessed ? "추정" : "");
+  /** 신호 알약 (색 점 + 남은 초 + 작은 "예상"/"추정") — 지도 위 작은 것, 안내 카드의 큰 것 같이 씀 */
   const pillHtml = (s, cls, tag) =>
-    `<${tag} class="${cls}"><i class="dot ${s.tone}"></i>${pillText(s)}${s.estimated ? '<small class="est">예상</small>' : ""}</${tag}>`;
+    `<${tag} class="${cls}"><i class="dot ${s.tone}"></i>${pillText(s)}${pillNote(s) ? `<small class="est">${pillNote(s)}</small>` : ""}</${tag}>`;
 
   /** 도착 핀이 화면에서 차지하는 네모 */
   function pinRect() {
@@ -304,7 +307,7 @@
       const html = pillHtml(s, sel ? "pill sel" : "pill", "div");
       const h = sel ? 26 : 20;
       const w = textWidth(pillText(s), 700, sel ? 15 : 12) + (sel ? 10 + 5 + 17 : 8 + 5 + 13) + 2 +
-        (s.estimated ? textWidth("예상", 600, 10) + 3 : 0);
+        (pillNote(s) ? textWidth(pillNote(s), 600, 10) + 3 : 0);
       const side = pillSide(cw, w, h);
       if (m.html !== html || m.side !== side) {
         m.html = html;

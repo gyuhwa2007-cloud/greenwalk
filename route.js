@@ -83,7 +83,7 @@
           type: "crosswalk", key: seg.key, label: seg.label, short: seg.short || seg.label,
           crosswalkId: seg.crosswalk_id, direction: seg.direction, length: len,
           arrive: t, crossStart: r.crossStart, wait: r.wait, crossSec,
-          source: r.source, unreliable: !!r.unreliable, unknownTime: !!r.unknownTime,
+          source: r.source, unreliable: !!r.unreliable, unknownTime: !!r.unknownTime, estimate: !!r.estimate,
           arrivalState: r.arrivalState, missedShortGreen: r.missedShortGreen,
         });
         totalWait += r.wait;
@@ -207,6 +207,8 @@
       noinfo: !!result.unreliable,
       // 상태만 받고 신호표와 달라 남은 시간을 모르는 횡단보도가 있음 → 카드 태그 "신호 시간 모름"
       unknownTime: (result.steps || []).some((s) => s.unknownTime),
+      // 신호표의 채운(추정) 구간으로 계산한 횡단보도가 있음 → 카드 태그 "추정 포함"
+      estimate: (result.steps || []).some((s) => s.estimate),
       homeBased: !!result.homeBased,   // GPS 대신 config 거리(집 출발 기준)로 계산
     };
   }

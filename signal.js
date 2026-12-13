@@ -90,7 +90,8 @@
     if (!seg || !Number.isFinite(seg.cycle_sec) || !Number.isFinite(seg.phase_sec)) return null;
     const params = segmentParams(d, seg);
     if (!Number.isFinite(params.green_sec)) return null;
-    return { params, fromSod: base + seg.from_sec, untilSod: base + seg.to_sec, greenFilled: !Number.isFinite(seg.green_sec) };
+    return { params, fromSod: base + seg.from_sec, untilSod: base + seg.to_sec, greenFilled: !Number.isFinite(seg.green_sec),
+      filled: seg.filled || null }; // filled: 관측 구간이 아니라 앞뒤 구간으로 채운 "추정" (same / split)
   }
 
   /** t 이후(초과) 같은 날 처음 시작하는 구간의 시작 시각 (없으면 null) */
@@ -190,13 +191,14 @@
       let until = edge !== null && edge > t ? edge : Infinity;
       if (chain && t < chain.fromSod - 1) until = Math.min(until, chain.fromSod - 1);
       if (actuated || !seg) return { params: (seg && seg.params) || fallback, source: "none", until };
-      return { params: seg.params, source: "table", until };
+      return { params: seg.params, source: "table", until, filled: seg.filled };
     }
 
     function stateAt(t) {
       const p = paramsAt(t);
       return Object.assign(signalStateAt(p.params, t), {
         source: p.source, baseAgeSec: p.baseAgeSec, reliable: p.source !== "none",
+        estimate: p.source === "table" && !!p.filled,   // 신호표의 채운 구간 → 화면에 "추정"
       });
     }
 
@@ -257,6 +259,7 @@
         return {
           ok: true, crossStart: t, wait: t - arriveSod,
           source: p.source,          // 건너는 순간 쓴 정보: live / chain / table
+          estimate: p.source === "table" && !!p.filled, // 신호표의 채운(추정) 구간
           unreliable: false,
           arrivalState,
           // 도착 때 초록불이었지만 남은 시간이 모자라 보낸 경우

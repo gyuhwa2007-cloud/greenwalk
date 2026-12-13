@@ -930,7 +930,8 @@
       }
       const isBest = !!best && r.route.id === best.route.id;
       const s = C.routeSummary(r, isBest);
-      const tags = (s.unknownTime ? '<span class="tag">신호 시간 모름</span>' : s.noinfo ? '<span class="tag">정보 없음 포함</span>' : "");
+      const tags = (s.unknownTime ? '<span class="tag">신호 시간 모름</span>' : s.noinfo ? '<span class="tag">정보 없음 포함</span>' : "") +
+        (s.estimate ? '<span class="tag">추정 포함</span>' : "");
       return `<button class="rcard${r.route.id === selId ? " sel" : ""}" data-route="${esc(r.route.id)}" role="option" aria-selected="${r.route.id === selId}">
         <div class="rc-label${isBest ? " best" : ""}">${esc(s.title)}</div>
         <div class="rc-time">${A.ICON_WALKER}<b>${s.minutes}</b><span>분</span></div>

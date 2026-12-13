@@ -272,6 +272,22 @@
     check("구간 밖(09:00~10:00 빈 시간) → 정보 없음 (가까운 구간으로 대신하지 않음)", st1.source === "none" && !st1.reliable, J(st1));
     check("구간 밖: 다음 구간 시작(10:00)에서 다시 계산", near(sm1.paramsAt(9 * 3600 + 10).until, 10 * 3600) &&
       sm1.stateAt(10 * 3600 + 5).source === "table");
+    {
+      // 빈 구간을 앞뒤 구간으로 채운 "추정" 구간 (build_table.py fill_gaps: filled "same" / "split")
+      const ft = { version: 3, crosswalks: [{ id: 40, directions: { F: { actuated: false, schedules: { weekday: [
+        { from_sec: H7, to_sec: H8, cycle_sec: 100, green_sec: 20, phase_sec: 0, days_seen: 3 },
+        { from_sec: H8, to_sec: 9 * 3600, cycle_sec: 100, green_sec: 20, phase_sec: 1, days_seen: 0, filled: "same" }], saturday: [], sunday: [] } } } }] };
+      const fm = C.makeSignalModel(ft, 40, "F", { dow: "mon" });
+      const fa = fm.stateAt(H7 + 30), fb = fm.stateAt(H8 + 30);
+      check("채운 구간(filled): 신호표처럼 숫자를 쓰되 estimate 표시, 관측 구간은 estimate 아님",
+        fa.source === "table" && !fa.estimate && fb.source === "table" && fb.estimate && fb.reliable &&
+        C.scheduleSegment(ft, 40, "F", "weekday", H8 + 30).filled === "same" && C.scheduleSegment(ft, 40, "F", "weekday", H7 + 30).filled === null, J([fa, fb]));
+      const fx = C.crossingWithModel(fm, H8 + 30, 10), fy = C.crossingWithModel(fm, H7 + 30, 10);
+      check("채운 구간에서 건너면 crossing.estimate → 경로 단계·카드 요약 '추정 포함'",
+        fx.ok && fx.estimate && fy.ok && !fy.estimate &&
+        C.routeSummary({ route: { id: "F", name: "F" }, totalSec: 300, arriveSod: H8, steps: [{ type: "crosswalk", estimate: true }] }, false).estimate &&
+        !C.routeSummary({ route: { id: "F", name: "F" }, totalSec: 300, arriveSod: H8, steps: [{ type: "crosswalk" }] }, false).estimate, J([fx, fy]));
+    }
     sm1 = C.makeSignalModel(stable, 30, "P", { dow: "sat" });
     st1 = sm1.stateAt(H7 + 55);
     check("토요일 → saturday 표 (위상 50, 55초 → 초록 25초 남음)", st1.source === "table" && st1.isGreen && near(st1.remaining, 25), J(st1));
@@ -430,7 +446,7 @@
     check("주기 추정: 놓친 주기(200초 간격)는 힌트 주기로 나눠 맞춤",
       near(C.estimateCycle([0, 200000, 300000], 100).cycle, 100) && C.estimateCycle([0, 200000, 300000], 100).measured);
 
-    // ════════════════ 실제 signal_table.json (13일치 v3) ════════════════
+    // ════════════════ 실제 signal_table.json (18일치 v3, 빈 구간은 앞뒤 구간으로 채운 "추정") ════════════════
     if (!realTable) {
       skip("실제 signal_table.json 값 확인 — 파일을 못 읽음 (웹 서버로 열거나 Chrome --allow-file-access-from-files)");
     } else {
@@ -439,11 +455,11 @@
         R.version === 3 && J(R.day_types.saturday) === J(["sat"]) && J(R.day_types.sunday) === J(["sun"]) &&
         R.day_types.weekday.length === 5);
       const wk = C.scheduleSegment(R, 1179, "ET", "weekday", H8);
-      check("실제 값: 평일 08:00:00 1179 ET → 주기 160초, 박자(phase) 6.3", wk && wk.params.cycle_sec === 160 && near(wk.params.phase_sec, 6.3), J(wk));
+      check("실제 값: 평일 08:00:00 1179 ET → 주기 160초, 박자(phase) 6.2", wk && wk.params.cycle_sec === 160 && near(wk.params.phase_sec, 6.2) && !wk.filled, J(wk));
       const wm = C.makeSignalModel(R, 1179, "ET", { dow: "mon" });
       const ws = wm.stateAt(H8);
-      check("실제 값: 평일 08:00:00 1179 ET → 다음 초록 08:00:06.3",
-        ws.source === "table" && !ws.isGreen && near(ws.nextGreenStart, H8 + 6.3, 1e-6), J(ws));
+      check("실제 값: 평일 08:00:00 1179 ET → 다음 초록 08:00:06.2 (관측 구간이라 추정 아님)",
+        ws.source === "table" && !ws.isGreen && near(ws.nextGreenStart, H8 + 6.2, 1e-6) && !ws.estimate, J(ws));
       const su = C.scheduleSegment(R, 1179, "ET", "sunday", 14 * 3600);
       check("실제 값: 일요일 14:00:00 1179 ET → 주기 160초, 박자 97.5", su && su.params.cycle_sec === 160 && near(su.params.phase_sec, 97.5), J(su));
       const sm = C.makeSignalModel(R, 1179, "ET", { dow: "sun" });
@@ -460,8 +476,9 @@
       const m1091 = C.makeSignalModel(R, 1091, "WT", { dow: "mon" });
       check("1091 WT 평일 11:30 → 신호표 예측", m1091.stateAt(11.5 * 3600).source === "table" && m1091.stateAt(11.5 * 3600).reliable,
         J(m1091.stateAt(11.5 * 3600)));
-      check("1091 WT 평일 09:00 → 정보 없음 (불규칙한 7:52~10:13 은 표에 구간 없음)", m1091.stateAt(9 * 3600).source === "none" &&
-        C.scheduleSegment(R, 1091, "WT", "weekday", 9 * 3600) === null);
+      check("1091 WT 평일 09:00 → 불규칙한 7:52~10:13 은 관측 구간이 없어 앞뒤 구간으로 채운 추정(split)",
+        m1091.stateAt(9 * 3600).source === "table" && m1091.stateAt(9 * 3600).estimate &&
+        C.scheduleSegment(R, 1091, "WT", "weekday", 9 * 3600).filled === "split", J(m1091.stateAt(9 * 3600)));
       check("config: crosswalks 에 actuated 표시 없음", !Object.values(CFG.crosswalks).some((c) => c.actuated));
       check("①② 경로 사용: displayOnlySignals 없음, crosswalks 에 ① 3162 남쪽·② 1091 WT",
         !("displayOnlySignals" in CFG) && CFG.crosswalks.myeongdeokSouth.crosswalk_id === 3162 &&
@@ -479,10 +496,32 @@
         rE.steps[1].crosswalkId === 3162 && rE.steps[1].source === "table", J(all6.map((r) => r.route.id + ":" + r.ok)));
       const rD9 = CR(C.resolveRoutes(CFG).find((r) => r.id === "D"), R, 1.25, 9 * 3600 - 420,
         { marginSec: 5, modelFor: (id, dir) => C.makeSignalModel(R, id, dir, { dow: "mon" }) });
-      check("경로 D 평일 09시 도착: ② 정보 없음 → '신호 정보 없는 횡단보도 포함'(최악 대기로 비교)",
-        rD9.ok && rD9.unreliable && rD9.steps[1].source === "none" && rD9.worstArriveSod > rD9.arriveSod);
-      check("실제 값: 평일 15:30 1179 ET 는 구간 밖(14:43~16:49) → 정보 없음",
-        C.makeSignalModel(R, 1179, "ET", { dow: "mon" }).stateAt(15.5 * 3600).source === "none");
+      check("경로 D 평일 09시 도착: ② 는 채운 구간 → 신호표 숫자로 계산 + 카드 '추정 포함'",
+        rD9.ok && !rD9.unreliable && rD9.steps[1].source === "table" && rD9.steps[1].estimate && C.routeSummary(rD9, false).estimate, J(rD9.steps && rD9.steps[1]));
+      check("실제 값: 평일 15:30 1179 ET → 18일치로 관측 구간이 생김 (추정 아님)",
+        C.makeSignalModel(R, 1179, "ET", { dow: "mon" }).stateAt(15.5 * 3600).source === "table" &&
+        !C.makeSignalModel(R, 1179, "ET", { dow: "mon" }).stateAt(15.5 * 3600).estimate);
+      {
+        // 발표 시간(화 15:00~15:30): 경로에 쓰는 모든 횡단보도가 관측 구간 (채운 구간 아님)
+        const tue = Object.values(CFG.crosswalks).map((cw) => [cw, [15 * 3600, 15.25 * 3600, 15.5 * 3600 - 1].map((t) =>
+          C.scheduleSegment(R, cw.crosswalk_id, cw.direction, "weekday", t))]);
+        check("화요일 15:00~15:30: 경로의 모든 횡단보도가 신호표 관측 구간 (정보 없음·추정 없음)",
+          tue.every(([, ss]) => ss.every((x) => x && !x.filled)), J(tue.map(([cw, ss]) => cw.short + ":" + ss.map((x) => (x ? x.filled || "관측" : "없음")).join("/"))));
+        // 빈 구간 채움: 방향·요일마다 0~24시가 빈틈·겹침 없이 이어짐, filled 는 same/split 만, 관측 구간은 days_seen ≥ 1
+        let holes = 0, badFill = 0;
+        for (const cw of R.crosswalks) for (const v of Object.values(cw.directions)) for (const ty of ["weekday", "saturday", "sunday"]) {
+          let pos = 0;
+          for (const x of (v.schedules[ty] || []).slice().sort((p, q) => p.from_sec - q.from_sec)) {
+            if (x.from_sec !== pos) holes++;
+            pos = x.to_sec;
+            if (x.filled ? !["same", "split"].includes(x.filled) || x.days_seen !== 0 : !(x.days_seen >= 1)) badFill++;
+          }
+          if (pos !== 86400) holes++;
+        }
+        check("실제 신호표: 빈 구간은 앞뒤 구간으로 채움 → 방향·요일마다 0~24시 빈틈·겹침 없음, filled = same/split",
+          holes === 0 && badFill === 0 && R.days_used.weekday.length === 11 && R.days_used.saturday.length === 4 && R.days_used.sunday.length === 3,
+          holes + " / " + badFill);
+      }
       const tr8 = C.updateTrack(null, { t: Date.UTC(2026, 11, 1, 0, 50), state: "red", remaining: 5 },
         C.scheduleHint(R, 1179, "ET", "weekday", 9 * 3600 + 3000));  // 09:50 KST (화)
       const ch8 = C.chainFromTrack(tr8, Date.UTC(2026, 11, 1, 0, 50, 5), 9 * 3600 + 3005,
@@ -620,9 +659,12 @@
         h.includes("cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.css"));
       check("디자인: 도착 핀(빨간 물방울 + 흰 글씨 '도착'), 걷는 사람 아이콘, 진행 방향 화살표",
         /ICON_PIN[\s\S]{0,400}#F04452[\s\S]{0,300}도착/.test(a) && a.includes("ICON_WALKER") && a.includes("drawArrows"));
-      check("디자인: 신호 알약 글자 = '23초' / 정보 없음 '–' / 시간 모름 '?' ('실시간' 글자 없음, 상태만 맞춘 신호표 값만 작게 '예상')",
+      check("디자인: 신호 알약 글자 = '23초' / 정보 없음 '–' / 시간 모름 '?' ('실시간' 글자 없음, 작게 '예상'(상태만 맞춘 신호표 값)·'추정'(채운 구간))",
         a.includes("const pillText = (s) => (s.noinfo ? \"\u2013\" : s.unknown ? \"?\" : `${s.sec}초`);") &&
-        a.includes(`s.estimated ? '<small class="est">예상</small>' : ""`));
+        a.includes('const pillNote = (s) => (s.estimated ? "예상" : s.guessed ? "추정" : "");') && a.includes("guessed: !!st.estimate") &&
+        a.includes('<small class="est">${pillNote(s)}</small>'));
+      check("카드: 신호표의 채운(추정) 구간으로 계산한 횡단보도가 있으면 '추정 포함' 태그",
+        a.includes(`(s.estimate ? '<span class="tag">추정 포함</span>' : "")`));
       const css = sources.files && sources.files["style.css"];
       if (css) {
         const allowed = new Set(["#1e6fff", "#111", "#8a8f98", "#e5e8eb", "#00a84f", "#f04452", "#fff", "#4e5968"]);

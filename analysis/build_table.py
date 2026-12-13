@@ -5,6 +5,10 @@ usage: python build_table.py old_signal_table.json out.json d1114.csv d1115.csv 
  - Snapshots are pooled per day type; each minute of the day is fitted with a +-4 min window.
  - Consecutive minutes with the same cycle and phase (within 1.5 s) become one segment.
  - Minutes that do not fit (plan transitions, actuated behaviour, no data) are left out = "no info".
+ - Gaps left after that are filled from the neighbouring segments (fill_gaps), marked "filled" (app shows "추정"):
+     same cycle and phase within FILL_SAME_SEC -> one segment with that plan (filled: "same"),
+     otherwise split at the middle: first half = previous segment, second half = next segment (filled: "split").
+   The day wraps around (gap after the last segment continues to the first one).
  - BIAS: remaining time reaches 0 about 0.7 s before the state really changes (validated on 13 days),
    so +0.7 s is added to green start/end.
 """
@@ -18,6 +22,8 @@ WIN = 4 * 60
 MIN_GREENS = 3        # distinct green starts needed in a window
 MAX_SPREAD = 1.5      # 90th pct deviation allowed (s)
 MIN_SEG_MIN = 10      # segments shorter than this are dropped
+FILL_SAME_SEC = 2.0   # gap filling: neighbours with the same cycle and phases this close -> one "same" segment
+DAY = 86400
 
 old_path, out_path, files = sys.argv[1], sys.argv[2], sys.argv[3:]
 
@@ -112,6 +118,39 @@ def build(sub_s, sub_e, ndays):
                         phase_sec=round(ph, 1), green_sec=g, days_seen=days_seen, days_total=ndays))
     return out
 
+def filled_seg(a, b, c, ph, g, how, ndays):
+    return dict(**{'from': hhmm(a), 'to': hhmm(b)}, from_sec=a, to_sec=b, cycle_sec=c, phase_sec=round(ph, 1),
+                green_sec=g, days_seen=0, days_total=ndays, filled=how)
+
+def fill_gaps(segs, ndays):
+    """Fill every gap between measured segments (the day wraps around). Returns the full list sorted by from_sec."""
+    if not segs:
+        return segs
+    segs = sorted(segs, key=lambda x: x['from_sec'])
+    out = list(segs)
+    for i, p in enumerate(segs):
+        n = segs[(i + 1) % len(segs)]
+        a = p['to_sec']
+        b = n['from_sec'] if i + 1 < len(segs) else n['from_sec'] + DAY   # last -> first of the (next) day
+        if b <= a:
+            continue
+        pieces = []
+        d = ((n['phase_sec'] - p['phase_sec'] + p['cycle_sec'] / 2) % p['cycle_sec']) - p['cycle_sec'] / 2
+        if p['cycle_sec'] == n['cycle_sec'] and abs(d) <= FILL_SAME_SEC:
+            g = p['green_sec'] if p['green_sec'] is not None else n['green_sec']
+            pieces.append((a, b, p['cycle_sec'], (p['phase_sec'] + d / 2) % p['cycle_sec'], g, 'same'))
+        else:
+            m = int(round((a + b) / 2 / 60)) * 60
+            m = min(max(m, a), b)
+            pieces.append((a, m, p['cycle_sec'], p['phase_sec'], p['green_sec'], 'split'))
+            pieces.append((m, b, n['cycle_sec'], n['phase_sec'], n['green_sec'], 'split'))
+        for x0, x1, c, ph, g, how in pieces:
+            # cut at midnight
+            for y0, y1 in ((x0, min(x1, DAY)), (max(x0, DAY) - DAY, x1 - DAY)):
+                if y1 > y0:
+                    out.append(filled_seg(y0, y1, c, ph, g, how, ndays))
+    return sorted(out, key=lambda x: x['from_sec'])
+
 old = json.load(open(old_path, encoding='utf-8'))
 meta = {c['id']: {k: v for k, v in c.items() if k != 'directions'} for c in old['crosswalks']}
 meta[3162] = dict(id=3162, name='명덕고교입구', map='①', lat=37.5526205, lon=126.836326, note='지도 ① (교차로 이름 일치, 좌표: 행정안전부 교차로 지도정보). 지금은 지도 표시만.')
@@ -126,10 +165,12 @@ table = dict(
     holidays='공휴일은 확인 안 됨 → 신호표를 쓰지 말고 "신호 정보 없음"으로 처리 권장',
     how_to_use=('schedules[요일종류] 의 구간 중 from_sec <= 지금(하루 중 초, KST) < to_sec 인 구간을 찾는다. '
                 '그 구간에서 (sod - phase_sec) % cycle_sec == 0 인 순간 보행 초록이 켜지고 green_sec 동안 유지된다. '
-                '어느 구간에도 들지 않는 시각은 신호 정보 없음(계획 전환 중이거나 기록 없음, 또는 감응식). '
+                'filled 가 있는 구간은 관측으로 맞춘 구간이 아니라 앞뒤 구간으로 채운 추정(same: 앞뒤 계획이 같음, split: 가운데에서 나눠 앞/뒤 계획). '
+                '어느 구간에도 들지 않는 시각은 신호 정보 없음. '
                 'phase_sec 에는 잔여시간 보정 +0.7초가 이미 들어 있다.'),
-    validation=('13일 데이터로 같은 요일종류의 다른 날만 써서 실제 초록 시작을 맞혀 본 결과: '
-                '1179·21179·3162는 평일 99%, 토 99%, 일 96%가 1초 이내. 915 SW는 2초 이내 97~100%(1초짜리 가짜 초록 제외). 1091 WT는 평일 7:52~10:13 불규칙 → 그 시간만 표에서 제외.'),
+    validation=('18일 데이터(평일 11·토 4·일 3)로 하루씩 빼고 같은 요일종류의 다른 날만 써서 실제 초록 시작을 맞혀 본 결과(관측 구간): '
+                '1179·21179·3162는 평일 99%·토 98~99%·일 85~100%가 1초 이내(2초 이내 99.6~100%). 915 SW는 2초 이내 97~100%(1초짜리 가짜 초록 제외). '
+                '1091 WT는 평일 1초 이내 95%(7:52~10:13 불규칙). 채운(filled, 추정) 구간은 1초 이내 62%(same 76~99%, split 56~59%).'),
     crosswalks=[],
 )
 for iid, dirs in TARGET.items():
@@ -139,17 +180,18 @@ for iid, dirs in TARGET.items():
         sched = {}
         for dtp in ('weekday', 'saturday', 'sunday'):
             s = sub[sub.dtype == dtp]
-            sched[dtp] = build(s[s.kind == 'start'], s[s.kind == 'end'], len(days_by_type[dtp]))
+            sched[dtp] = fill_gaps(build(s[s.kind == 'start'], s[s.kind == 'end'], len(days_by_type[dtp])), len(days_by_type[dtp]))
         c['directions'][d] = dict(actuated=False, schedules=sched)
     if iid == 915:
-        c['note'] = ('SW: 고정 주기. 13일 검증(1초짜리 가짜 초록 101건 제외)에서 진짜 초록 358번 모두 약 32초, 예정 시각 ±2초 '
-                     '(평일 100%, 토 97%, 일 98%). 감응식 아님.')
+        c['note'] = ('SW: 고정 주기. 18일 검증(1초짜리 가짜 초록 제외)에서 예정 시각 ±2초 '
+                     '(평일 99.7%, 토 97%, 일 98%). 감응식 아님.')
     if iid == 1091:
-        c['note'] = (c.get('note', '') + ' / 평일 7:52~10:13 은 주기가 불규칙해 신호표에서 빠짐(그 시간은 정보 없음). 나머지 시간은 2초 이내 거의 100%.').strip(' /')
+        c['note'] = (c.get('note', '') + ' / 평일 7:52~10:13 은 주기가 불규칙해 관측 구간이 없음 → 앞뒤 구간으로 채운 추정(split, 1초 이내 약 40%). 나머지 시간은 2초 이내 거의 100%.').strip(' /')
     table['crosswalks'].append(c)
 
 json.dump(table, open(out_path, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
 for c in table['crosswalks']:
     for d, v in c['directions'].items():
         for dtp, segs in v['schedules'].items():
-            print(c['id'], d, dtp, ' | '.join(f"{s['from']}-{s['to']} {s['cycle_sec']}/{s['phase_sec']} g{s['green_sec']} ({s['days_seen']}/{s['days_total']}d)" for s in segs))
+            print(c['id'], d, dtp, ' | '.join(f"{s['from']}-{s['to']} {s['cycle_sec']}/{s['phase_sec']} g{s['green_sec']} ({s['days_seen']}/{s['days_total']}d)"
+                                              + (f" [{s['filled']}]" if s.get('filled') else '') for s in segs))
