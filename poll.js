@@ -132,7 +132,7 @@
       S.api.status = used > 0 ? "ok" : stale > 0 ? "stale" : "error";
       return used > 0;
     } catch (e) {
-      // 서버까지 갔는지 알 수 없으므로 한도 계산에는 보수적으로 셈 (8초 넘겨 끊은 경우 포함)
+      // 서버까지 갔는지 알 수 없으므로 한도 계산에는 보수적으로 셈 (12초 넘겨 끊은 경우 포함)
       addUsage(ids.length);
       S.api.status = "error";
       S.api.lastError = e && e.name === "AbortError" ? "timeout" : String(e && e.message || e);
@@ -142,7 +142,7 @@
     }
   }
 
-  /** "출발하기"·"다시 계산": 제자리여도 경로 교차로(최대 5곳)를 딱 한 번, 최대 8초 기다림 */
+  /** "출발하기"·"다시 계산": 제자리여도 경로 교차로(최대 5곳)를 딱 한 번, 최대 12초(DEPART_TIMEOUT_MS) 기다림 */
   async function departCall() {
     if (S.poll.inflight) return false;
     S.poll.inflight = true;

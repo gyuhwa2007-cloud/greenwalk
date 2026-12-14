@@ -945,6 +945,9 @@
       check("음성: ko-KR, 진동, Wake Lock(안 되면 '화면을 켜 두세요')",
         /u\.lang = "ko-KR"/.test(a) && /navigator\.vibrate/.test(a) && /navigator\.wakeLock\.request\("screen"\)/.test(a) &&
         />화면을 켜 두세요</.test(h));
+      check("시간 제한: 서버의 T-Data 대기 8초(곳마다, 동시에), 출발하기 기다림 12초 (서버가 미국 iad1 이라 4초로는 모자람)",
+        /const TIMEOUT_MS = 8000;/.test(sources.files["api/signal.js"] || "") && /AbortSignal\.timeout\(TIMEOUT_MS\)/.test(sources.files["api/signal.js"] || "") &&
+        CFG.DEPART_TIMEOUT_MS === 12000 && CFG.DEPART_TIMEOUT_MS > 8000);
       check("말풍선이 도착 핀을 피함", /obstacles = \[\{ left: ch\.x - PIN_ANCHOR\[0\]/.test(a));
       check("집 출발 카드 시간은 골목길 기준 (GPS 가 경로 밖일 때 withHomeLeg), 오래된 실시간(5분) 버림 + 안내 중 알림, 골목길 비교는 걷는 시간만·5초",
         /const base = near \? rem\.route : C\.withHomeLeg\(rem\.route, homeLegM\(route\), CFG\.crosswalks\);/.test(a) &&

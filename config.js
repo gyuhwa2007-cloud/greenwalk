@@ -129,7 +129,7 @@ window.GREENWALK_CONFIG = (function () {
   // 좌표 맞추기 페이지(tools/points.html)가 읽는 값
   POINTS, VIA, SIDEWALK_W_NAMES: SIDEWALK_W,
   ARRIVE_RADIUS_M: 30,           // 교회에서 이 거리 안에 들어오면 안내를 끝냄(도착)
-  DEPART_TIMEOUT_MS: 8000,       // "출발하기" 실시간 확인을 기다리는 최대 시간
+  DEPART_TIMEOUT_MS: 12000,      // "출발하기" 실시간 확인을 기다리는 최대 시간 (서버의 T-Data 대기 8초 + 여유)
 
   crosswalks: {
     daiso: {

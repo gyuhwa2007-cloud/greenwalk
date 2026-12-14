@@ -15,7 +15,7 @@ const { parseIds, summarizeSignal } = require("../lib/tdata.js");
 
 const TDATA_URL =
   "https://t-data.seoul.go.kr/apig/apiman-gateway/tapi/v2xSignalPhaseTimingFusionCurrentInfo/1.0";
-const TIMEOUT_MS = 4000;
+const TIMEOUT_MS = 8000; // T-Data 한 곳 응답 대기 (Vercel 서버가 미국 iad1 이라 4초로는 모자람)
 
 /*
  * T-Data 호출 수 세기 (개발 계정 하루 1,000회 한도, 900회에서 멈춤)
