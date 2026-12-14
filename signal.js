@@ -288,6 +288,10 @@
 
   /** 실시간 값·관측 기록의 키 ("1179:ET") */
   function liveKey(id, dir) { return `${id}:${dir}`; }
+  /** 실시간 응답이 너무 오래됨(observedAt 이 nowMs 보다 maxSec 넘게 이전) → 버림. observedAt 이 없으면 오래된 것으로 보지 않음 */
+  function isStaleObs(observedAt, nowMs, maxSec) {
+    return Number.isFinite(observedAt) && observedAt > 0 && nowMs - observedAt > (maxSec || 300) * 1000;
+  }
 
   /**
    * 관측 → 사건 { kind: "start"|"end", at: ms }
@@ -489,7 +493,7 @@
     mod, kstSecondsOfDay, kstDow, dayTypeOf, kstDateString,
     scheduleDirection, isActuatedDir, scheduleSegment, nextSegmentStart, segmentEndAfter, scheduleHint,
     signalStateAt, expectedWait, worstWait, makeSignalModel, crossingWithModel, isUnknownRemaining, stateOnlyModel,
-    liveKey, obsEvent, estimateCycle, updateTrack, chainFromTrack,
+    liveKey, isStaleObs, obsEvent, estimateCycle, updateTrack, chainFromTrack,
     pollIntervalFor, countForDate, addCallCount, canCallApi,
   });
 })(typeof window !== "undefined" ? window : globalThis);

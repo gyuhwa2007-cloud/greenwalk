@@ -744,9 +744,12 @@
         C.legsRetryAllowed(null, "2026-12-10", 3) && C.legsRetryAllowed({ date: "2026-12-10", count: 2 }, "2026-12-10", 3) &&
         !C.legsRetryAllowed({ date: "2026-12-10", count: 3 }, "2026-12-10", 3) && C.legsRetryAllowed({ date: "2026-12-09", count: 3 }, "2026-12-10", 3));
 
-      check("골목길: 후보 비교 전에 받은 것(cmp 없음·예전 두 길 형식 {via, a, b})은 requireCmp 일 때 'nocmp' → 바로 다시 받음, cmp.cands 있으면 그대로",
-        names(C.legsToFetch({ home: h0, legs: { "③W": { at: starts[0].at, line: [[1, 2]] }, "②W": { at: starts[2].at, line: [[1, 2]], cmp: { cands: [] } } } }, h0, starts, { requireCmp: true })) === "③W:nocmp" &&
-        names(C.legsToFetch({ home: h0, legs: { "③W": { at: starts[0].at, line: [[1, 2]], cmp: { via: "①W", a: {}, b: null, chosen: "a" } }, "②W": { at: starts[2].at, line: [[1, 2]], cmp: { cands: [] } } } }, h0, starts, { requireCmp: true })) === "③W:nocmp" &&
+      const V = C.LEG_CMP_VERSION;
+      check("골목길: 지금 비교 방식 전에 받은 것(cmp 없음·예전 두 길 형식 {via, a, b}·판 번호 다름)은 requireCmp 일 때 'nocmp' → 바로 다시 받음, cmp.v 맞으면 그대로",
+        V === 3 &&
+        names(C.legsToFetch({ home: h0, legs: { "③W": { at: starts[0].at, line: [[1, 2]] }, "②W": { at: starts[2].at, line: [[1, 2]], cmp: { v: V, cands: [] } } } }, h0, starts, { requireCmp: true })) === "③W:nocmp" &&
+        names(C.legsToFetch({ home: h0, legs: { "③W": { at: starts[0].at, line: [[1, 2]], cmp: { via: "①W", a: {}, b: null, chosen: "a" } }, "②W": { at: starts[2].at, line: [[1, 2]], cmp: { v: V, cands: [] } } } }, h0, starts, { requireCmp: true })) === "③W:nocmp" &&
+        names(C.legsToFetch({ home: h0, legs: { "③W": { at: starts[0].at, line: [[1, 2]], cmp: { cands: [] } }, "②W": { at: starts[2].at, line: [[1, 2]], cmp: { v: V, cands: [] } } } }, h0, starts, { requireCmp: true })) === "③W:nocmp" &&
         C.legsToFetch({ home: h0, legs: { "③W": { at: starts[0].at, line: [[1, 2]] }, "②W": { at: starts[2].at, line: [[1, 2]] } } }, h0, starts).length === 0);
 
       // 집 → 시작점 두 길 비교: (가) 집 → 시작점 그대로 / (나) 가장 가까운 서쪽 인도 점 → 인도 따라 시작점
@@ -785,13 +788,14 @@
         const tn = C.legTiming(line100, [{ kind: "signal", key: "k", alongM: 30 }], cw1, { speedMps: 1, nowSod: 0, marginSec: 0, modelFor: null });
         check("골목길 시간: 신호표를 못 읽으면 대기 0 + 신호 정보 없음으로 셈", tn.waitSec === 0 && tn.noData === 1);
         const NM = CFG.SIDEWALK_W_NAMES;
-        check("골목길 후보 고르기: 합계 시간 가장 적은 것, 15초 이내면 강서로에 더 북쪽에서 나오는 것, 같은 곳이면 시간 적은 것, 실패는 빼고, 다 없으면 null",
-          C.chooseCandidate([{ via: "③W", totalSec: 300, joinLat: 37.549 }, { via: "②W", totalSec: 310, joinLat: 37.5508 }], NM, 15) === "②W" &&
-          C.chooseCandidate([{ via: "③W", totalSec: 300, joinLat: 37.549 }, { via: "②W", totalSec: 316, joinLat: 37.5508 }], NM, 15) === "③W" &&
-          C.chooseCandidate([{ via: "④북W", totalSec: 299, joinLat: 37.54797 }, { via: "④NW", totalSec: 291, joinLat: 37.54797 }], NM, 15) === "④NW" &&
-          C.chooseCandidate([{ via: "③W", totalSec: 300 }, { via: "①W", totalSec: 312 }], NM, 15) === "①W" &&
-          C.chooseCandidate([{ via: "①W", failed: true }, { via: "③W", totalSec: 900 }], NM, 15) === "③W" &&
-          C.chooseCandidate([{ via: "①W", failed: true }], NM, 15) === null);
+        check("골목길 후보 고르기: 걷는 시간 가장 적은 것, 5초 이내면 강서로에 더 북쪽에서 나오는 것, 같은 곳이면 시간 적은 것, 실패는 빼고, 다 없으면 null (기본 5초)",
+          C.chooseCandidate([{ via: "③W", totalSec: 300, joinLat: 37.549 }, { via: "②W", totalSec: 305, joinLat: 37.5508 }], NM, 5) === "②W" &&
+          C.chooseCandidate([{ via: "③W", totalSec: 300, joinLat: 37.549 }, { via: "②W", totalSec: 306, joinLat: 37.5508 }], NM, 5) === "③W" &&
+          C.chooseCandidate([{ via: "③W", totalSec: 300, joinLat: 37.549 }, { via: "②W", totalSec: 310, joinLat: 37.5508 }], NM) === "③W" &&
+          C.chooseCandidate([{ via: "④북W", totalSec: 294, joinLat: 37.54797 }, { via: "④NW", totalSec: 291, joinLat: 37.54797 }], NM, 5) === "④NW" &&
+          C.chooseCandidate([{ via: "③W", totalSec: 300 }, { via: "①W", totalSec: 304 }], NM, 5) === "①W" &&
+          C.chooseCandidate([{ via: "①W", failed: true }, { via: "③W", totalSec: 900 }], NM, 5) === "③W" &&
+          C.chooseCandidate([{ via: "①W", failed: true }], NM, 5) === null);
         // 후보 전부: 시작점 ③W, 집은 ③ 서쪽 (가짜 좌표, 경도 126.833 줄). (가) OSRM 은 남쪽 ④ 옆길로 강서로에 나가 북쪽으로 되돌아옴(지나침 약 140m)
         const HX = [37.5500, 126.8330], LON_W = 126.8330;
         const RAW = {
@@ -805,9 +809,10 @@
         const cv = (v) => lc.cands.find((c) => c.via === v);
         check("골목길 후보: 시작점보다 북쪽 서쪽 인도 점(①W·②W) 각각 + (가), 북 → 남 순서로 목표마다 한 번",
           J(asked) === J(["①W", "②W", "③W"]) && J(lc.cands.map((c) => c.via)) === J(["①W", "②W", "③W"]), J(asked));
-        check("골목길 후보: (가)가 시작점을 남쪽에서 지나쳐 되돌아오면 그 거리(약 140m)를 거리·시간에 그대로 더함 → ②W 거쳐 가는 후보가 이김",
-          cv("③W").overshootM > 120 && cv("③W").overshootM < 160 && cv("②W").overshootM === 0 &&
-          cv("③W").distM >= Math.round(C.lineLengthM(lc.lines["③W"])) + cv("③W").overshootM - 1 &&
+        check("골목길 후보: (가)가 시작점을 남쪽에서 지나쳐(약 140m) 되돌아오면 그 인도 구간이 선에 들어 있으므로 거리 = 선 길이 (두 번 세지 않음) → ②W 거쳐 가는 후보가 이김",
+          cv("③W").overshootM > 120 && cv("③W").overshootM < 160 && cv("②W").overshootM === 0 && cv("③W").addedM === 0 &&
+          Math.abs(cv("③W").distM - C.lineLengthM(lc.lines["③W"])) <= 1 && Math.abs(cv("②W").distM - C.lineLengthM(lc.lines["②W"])) <= 1 &&
+          cv("③W").totalSec === cv("③W").walkSec && Math.abs(cv("③W").walkSec - cv("③W").distM) <= 1 && !("waitSec" in cv("③W")) &&
           lc.chosen === "②W" && cv("②W").totalSec < cv("③W").totalSec && cv("②W").totalSec < cv("①W").totalSec, J(lc.cands));
         const rA = C.resolveRoutes(CFG).find((r) => r.id === "A");
         check("골목길 후보: (나) 선 = 집 → ②W → 서쪽 인도 따라 ③W, 고른 선(골목길 + 경로 A)은 10m 넘게 되돌아가지 않음",
@@ -825,8 +830,25 @@
         const rC = C.resolveRoutes(CFG).find((r) => r.id === "C");
         check("골목길 정리: 옆길 입구(12m 이하)에서 시작점을 지나친 것은 overshootM 으로 알리고, 선은 끝 20m 를 버리고 바로 시작점으로 → 경로 C 와 이어도 되돌아감 10m 이하",
           ci.overshootM > 9 && ci.overshootM <= 12 && J(ci.line[ci.line.length - 1]) === J(PT["④NW"]) &&
-          !ci.line.some((q) => Math.abs(q[0] - yS) < 1e-9 && q[1] > 126.8359) && C.backtrackM(ci.line.concat(rC.path)) <= 10,
+          !ci.line.some((q) => Math.abs(q[0] - yS) < 1e-9 && q[1] > 126.8359) && C.backtrackM(ci.line.concat(rC.path)) <= 10 && ci.snapped === true,
           J(ci) + " back=" + C.backtrackM(ci.line.concat(rC.path)));
+        // 같은 OSRM 선을 후보로: 선에서 지나침(약 11m)을 잘라냈으니 그만큼만 거리·시간에 더함
+        const RAW_NW = [[yS, 126.8320], [yS, 126.8355], [yS, 126.83600], [yS, 126.8363], [PT["④NW"][0], 126.8363], PT["④NW"]];
+        const lcN = C.legCandidates({ start: { name: "④NW", at: PT["④NW"] }, names: NM, points: PT, sidewalk: CFG.GANGSEO_SIDEWALK_W,
+          raw: (v) => (v === "④NW" ? RAW_NW : null), speedMps: 1 });
+        const cN = lcN.cands.find((c) => c.via === "④NW");
+        check("골목길 후보: 지나침 12m 이하로 선을 줄인 (가)만 지나침을 거리·시간에 더함 (거리 = 선 길이 + 지나침), 선에 들어 있는 지나침은 안 더함",
+          cN.addedM === Math.round(ci.overshootM) && cN.addedM > 9 &&
+          Math.abs(cN.distM - (C.lineLengthM(lcN.lines["④NW"]) + cN.addedM)) <= 1 && cN.totalSec === cN.walkSec, J(cN));
+        // 집 출발 카드: 첫 걷기 = 골목길 + 시작점 → 첫 횡단보도 (config 손입력 거리 대신)
+        const rtA = C.resolveRoutes(CFG).find((r) => r.id === "A");
+        const hA = C.withHomeLeg(rtA, 300, X), dHA = C.configLegDiff(rtA, 300, X);
+        const cwFirst = { ...rtA, segments: rtA.segments.slice(rtA.segments.findIndex((s) => s.type === "crosswalk")) };
+        check("집 출발 카드: 첫 걷기 구간 = 고른 골목길 거리 + 시작점 → 첫 횡단보도 (config 거리 대신), 골목길 없거나 첫 구간이 횡단보도면 그대로",
+          hA.segments[0].distance_m === dHA.mineM && dHA.mineM >= 300 && hA.segments[0].fromLeg === true &&
+          rtA.segments[0].distance_m !== hA.segments[0].distance_m && hA.segments.length === rtA.segments.length &&
+          C.withHomeLeg(rtA, null, X) === rtA && C.withHomeLeg(cwFirst, 300, X) === cwFirst,
+          J([rtA.segments[0].distance_m, hA.segments[0].distance_m, dHA]));
         const RA = C.resolveRoutes(CFG).find((r) => r.id === "A"), RB = C.resolveRoutes(CFG).find((r) => r.id === "B-1");
         const dA = C.configLegDiff(RA, 640, X), dA2 = C.configLegDiff(RA, 800, X), dB = C.configLegDiff(RB, 640, X);
         const RB3 = Object.assign({}, RB, { path: [CFG.POINTS["③W"]].concat(RB.path) });
@@ -924,6 +946,11 @@
         /u\.lang = "ko-KR"/.test(a) && /navigator\.vibrate/.test(a) && /navigator\.wakeLock\.request\("screen"\)/.test(a) &&
         />화면을 켜 두세요</.test(h));
       check("말풍선이 도착 핀을 피함", /obstacles = \[\{ left: ch\.x - PIN_ANCHOR\[0\]/.test(a));
+      check("집 출발 카드 시간은 골목길 기준 (GPS 가 경로 밖일 때 withHomeLeg), 오래된 실시간(5분) 버림 + 안내 중 알림, 골목길 비교는 걷는 시간만·5초",
+        /const base = near \? rem\.route : C\.withHomeLeg\(rem\.route, homeLegM\(route\), CFG\.crosswalks\);/.test(a) &&
+        /C\.isStaleObs\(s\.observedAt, nowMs, CFG\.LIVE_STALE_SEC\)/.test(a) && /stale > 0 \? "stale"/.test(a) &&
+        /st === "stale"\) return \["warn", "실시간 값이 5분 넘게 오래됨/.test(a) && CFG.LIVE_STALE_SEC === 300 &&
+        /const LEG_CLOSE_SEC = 5;/.test(a) && /<th>거리<\/th><th>시간<\/th><th>지나침<\/th>/.test(a));
       check("골목길: OSRM 은 ui.js 의 fetchHomeLegs 한 곳에서만, 집 저장·다시 받기·빠진 시작점 때만 (출발하기·안내 아님)",
         (a.match(/C\.osrmFootUrl\(/g) || []).length === 1 && /async function depart\(\)[\s\S]*?\n  \}/.exec(a)[0].indexOf("fetchHomeLegs") === -1 &&
         !/maybePoll[\s\S]{0,40}fetchHomeLegs/.test(a));
@@ -1209,6 +1236,11 @@
     check("간추리기: 0.1초 단위 → 초 (253 → 25.3)", sm.peds.ET.state === "red" && near(sm.peds.ET.remainingSec, 25.3), J(sm.peds.ET));
     check("간추리기: 초록 상태 3종",
       sm.peds.WT.state === "green" && sm.peds.NT.state === "green" && sm.peds.ST.state === "green" && near(sm.peds.WT.remainingSec, 12));
+    check("간추리기: protected-clearance 도 초록 (대소문자 무시)",
+      T.pedState("protected-clearance") === "green" && T.pedState("Protected-Clearance") === "green" && T.pedState("permissive-clearance") === "green");
+    check("실시간 값 오래됨: 측정 시각이 5분(300초) 넘게 지나면 버림, observedAt 없으면 버리지 않음",
+      C.isStaleObs(1000000 - 301000, 1000000, 300) && !C.isStaleObs(1000000 - 299000, 1000000, 300) &&
+      !C.isStaleObs(null, 1000000, 300) && !C.isStaleObs(0, 1000000, 300));
     check("간추리기: 그 밖의 상태는 unknown, 잔여시간 없음 → null", sm.peds.SW.state === "unknown" && sm.peds.SW.remainingSec === null);
     check("간추리기: 보행신호만 (차량 신호·없는 방향 제외)",
       Object.keys(sm.peds).sort().join(",") === "ET,NT,ST,SW,WT" && !J(sm).includes("Stsg"), Object.keys(sm.peds).join(","));

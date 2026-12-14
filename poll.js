@@ -121,12 +121,15 @@
         S.clockOffsetMs = Math.abs(off) > 3000 ? off : 0;
       }
       const { nowMs, nowSod } = A.clockNow();
-      let used = 0;
+      let used = 0, stale = 0;
       for (const s of body.signals || []) {
-        if (s && !s.error && s.peds) used += ingestSignal(s, nowMs, nowSod);
+        if (!s || s.error || !s.peds) continue;
+        // 측정 시각이 5분 넘게 지난 값(T-Data 가 멈춤 등)은 쓰지 않음
+        if (C.isStaleObs(s.observedAt, nowMs, CFG.LIVE_STALE_SEC)) { stale++; continue; }
+        used += ingestSignal(s, nowMs, nowSod);
       }
       for (const id of ids) S.poll.nextDue[id] = Date.now() + intervalForId(id);
-      S.api.status = used > 0 ? "ok" : "error";
+      S.api.status = used > 0 ? "ok" : stale > 0 ? "stale" : "error";
       return used > 0;
     } catch (e) {
       // 서버까지 갔는지 알 수 없으므로 한도 계산에는 보수적으로 셈 (8초 넘겨 끊은 경우 포함)

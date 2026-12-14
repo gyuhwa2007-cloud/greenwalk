@@ -282,6 +282,7 @@ window.GREENWALK_CONFIG = (function () {
   // 감응식(주기가 들쭉날쭉한) 신호: 신호표(signal_table.json)의 directions[DIR].actuated 가 true 인 방향은
   // 신호표 예측·이어서 계산 없이 실시간(20초 이내)만 씁니다. (지금 신호표는 전부 false)
   LIVE_MAX_AGE_SEC: 20,          // 이보다 오래된 실시간 값은 "실시간"이 아님 → 이어서 계산 / 예상
+  LIVE_STALE_SEC: 300,           // 측정 시각(observedAt)이 이보다(5분) 오래된 응답은 아예 버림 → status "stale" (안내 중 알림)
   DAILY_CALL_LIMIT: 1000,        // T-Data 개발 계정 하루 한도 (설정 화면 표시용)
   DAILY_CALL_STOP: 900,          // 오늘 호출 수가 이 값을 넘게 되면 그날은 실시간 요청 중단 → 예상값
   IDLE_WINDOW_MS: 5 * 60 * 1000, // 이 시간 동안

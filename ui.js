@@ -24,7 +24,7 @@
   };
   const LEG_TIMEOUT_MS = 5000;
   const LEG_RETRY_PER_DAY = 3;
-  const LEG_CLOSE_SEC = 15;        // 골목길 후보 시간 차이가 이 안이면 강서로에 더 북쪽 점에서 나오는 후보
+  const LEG_CLOSE_SEC = 5;         // 골목길 후보 걷는 시간 차이가 이 안이면 강서로에 더 북쪽 점에서 나오는 후보
   const LEG_DEFAULT_MPS = 4.5 / 3.6; // 골목길 비교: 평소 속도를 아직 저장 안 했을 때 (4.5km/h)
   const NOMINATIM_URL = "https://nominatim.openstreetmap.org/search?format=json&countrycodes=kr&limit=1&q=";
   const GPS_MAX_ACCURACY_M = 30;   // 측정·건넘 판단에 쓰는 최소 정확도
@@ -185,12 +185,11 @@
    *  시작점마다 후보를 전부 계산해 "시간"이 가장 적은 쪽을 씀 (geo.js legCandidates):
    *   (가) 집 → 시작점 그대로
    *   (나) 시작점보다 북쪽의 서쪽 인도 점(SIDEWALK_W 순서상 앞: ①W·②W·③W·④북W) 하나하나: 집 → 그 점 → 서쪽 인도를 따라 시작점
-   *   시간 = 걷는 거리 ÷ 평소 속도 + 지나는 신호 횡단보도 대기(지금 시각 기준, 정보 없으면 최악 대기)
-   *          + 강서로 인도에 시작점보다 남쪽에서 닿으면 되돌아오는 거리(지나침)
-   *   15초 이내 차이면 강서로에 더 북쪽 점에서 나오는 후보. OSRM 은 목표 점마다 한 번만 (최대 SIDEWALK_W 점 수 = 8번)
+   *   시간 = 걷는 거리 ÷ 평소 속도 (신호 대기는 빼고 걷는 시간만). 거리에는 강서로 인도에 시작점보다 남쪽에서 닿아 되돌아오는 거리(지나침)도 들어감
+   *   5초 이내 차이면 강서로에 더 북쪽 점에서 나오는 후보. OSRM 은 목표 점마다 한 번만 (최대 SIDEWALK_W 점 수 = 8번)
    *  force: 집을 새로 저장함 → 전부 다시. 아니면 없거나·시작점 좌표가 바뀌었거나·후보 비교 전에 받았거나·실패한 시작점만
    *  저장: legs["③W"] = { at: 받을 때의 시작점 좌표, line: 고른 선,
-   *        cmp: { cands: [{ via, distM, walkSec, waitSec, totalSec, overshootM, ... }], chosen: via 이름, calcAt, speedMps, speedSaved } }
+   *        cmp: { v: LEG_CMP_VERSION, cands: [{ via, distM, walkSec, totalSec, overshootM, addedM, ... }], chosen: via 이름, calcAt, speedMps, speedSaved } }
    *  보내는 것은 집·목표 점 좌표뿐, 받은 선은 localStorage 에만. 출발하기·안내 때는 부르지 않음. 사용자 안내 없이 조용히
    * @returns {Promise<{got, total}|null>}
    */
@@ -233,7 +232,7 @@
         const res = C.legCandidates({ start: st, names, points: CFG.POINTS, sidewalk: sw, raw: (via) => got[via] || null,
           stats: (line) => legStats(line, ctx), speedMps: ctx.speedMps, closeSec: LEG_CLOSE_SEC });
         store.legs[st.name] = { at: [st.at[0], st.at[1]], line: res.chosen ? res.lines[res.chosen] : null,
-          cmp: { cands: res.cands, chosen: res.chosen, calcAt: ctx.nowMs, speedMps: ctx.speedMps, speedSaved: ctx.speedSaved } };
+          cmp: { v: C.LEG_CMP_VERSION, cands: res.cands, chosen: res.chosen, calcAt: ctx.nowMs, speedMps: ctx.speedMps, speedSaved: ctx.speedSaved } };
       }
       if (C.sameHome(loadHome(), home)) {
         try { localStorage.setItem(KEYS.legs, JSON.stringify(store)); } catch { /* 저장 공간 부족 */ }
@@ -276,6 +275,15 @@
     const e = st.legs[route.pathNames[0]];
     if (!e || !e.line || !C.sameStart(e.at, start)) return null;
     return C.cleanLeg(e.line, start, CFG.GANGSEO_SIDEWALK_W);
+  }
+  /** 이 경로 시작점까지 고른 골목길 거리(m, 지나침 포함). 없거나·실패·시작점이 바뀌었으면 null → config 거리 */
+  function homeLegM(route) {
+    const st = S.legs;
+    if (!st || !route || !route.pathNames || !C.sameHome(st.home, loadHome())) return null;
+    const e = st.legs[route.pathNames[0]];
+    if (!e || !e.line || !e.cmp || !Array.isArray(e.cmp.cands) || !C.sameStart(e.at, route.path[0])) return null;
+    const c = e.cmp.cands.find((x) => x && x.via === e.cmp.chosen && !x.failed);
+    return c && Number.isFinite(c.distM) ? c.distM : null;
   }
   /** 경로 전체 선: 집 → 골목길(없으면 직선) → 강서로 경로 → 교회 (안내 시작 "사이" 판단용) */
   function fullLine(route) {
@@ -794,7 +802,9 @@
       if (rem.invalid) {
         return { route, ok: false, invalid: true, error: "이미 다른 횡단보도를 건너서 이 경로는 쓸 수 없어요." };
       }
-      const r = C.computeRoute(rem.route, sp.normal.mps, nowSod, opts);
+      // 집 출발 기준: 첫 걷기 구간 = 고른 골목길 + 시작점 → 첫 횡단보도 (config 손입력 거리 대신)
+      const base = near ? rem.route : C.withHomeLeg(rem.route, homeLegM(route), CFG.crosswalks);
+      const r = C.computeRoute(base, sp.normal.mps, nowSod, opts);
       r.rem = rem;
       r.homeBased = !near;
       return r;
@@ -906,6 +916,7 @@
     if (st === "nocode") return ["warn", "비밀 코드 필요 · 설정"];
     if (st === "unauthorized") return ["error", "비밀 코드 확인 · 설정"];
     if (S.phase === "guide" && !S.poll.quotaBlocked && !S.poll.idle && st === "error") return ["warn", "실시간 연결 안 됨 · 예상값"];
+    if (S.phase === "guide" && !S.poll.quotaBlocked && !S.poll.idle && st === "stale") return ["warn", "실시간 값이 5분 넘게 오래됨 · 예상값"];
     return null;
   }
 
@@ -1141,19 +1152,18 @@
   function renderLegsDetail() {
     const st = S.legs && C.sameHome(S.legs.home, loadHome()) ? S.legs : null;
     const starts = [...new Map(routeStarts().map((x) => [x.name, x])).values()];
-    const items = st ? starts.map((x) => [x, st.legs[x.name]]).filter(([, e]) => e && e.cmp && Array.isArray(e.cmp.cands)) : [];
+    const items = st ? starts.map((x) => [x, st.legs[x.name]]).filter(([, e]) => e && e.cmp && Array.isArray(e.cmp.cands) && e.cmp.v === C.LEG_CMP_VERSION) : [];
     setText($("v-legs"), !loadHome() ? "없음" : items.length ? `${items.length}곳 비교` : "받는 중 · 없음");
     if (!items.length) { setHtml($("legs-detail"), '<p class="ss-text">없음</p>'); return; }
     const dur = (sec) => (Number.isFinite(sec) ? C.formatDuration(sec) : "-");
     const tags = (r) => [
-      r.noData ? `신호 정보 없는 횡단보도 지남 ${r.noData}` : "",
-      r.worstUsed ? `신호 정보 없는 시간대 → 최악 대기 ${r.worstUsed}` : "",
+      r.signals ? `신호 횡단보도 ${r.signals}` : "",
+      r.noData ? `신호 정보 없는 횡단보도 ${r.noData}` : "",
       r.plain ? `신호등 없는 횡단보도 ${r.plain}` : "",
-      r.overshootM ? `시작점 지나쳐 되돌아옴 ${r.overshootM} m 포함` : "",
-    ].filter(Boolean).map((t) => `<small class="legs-tag${/신호 정보 없는 횡단보도/.test(t) ? " warn" : ""}">${esc(t)}</small>`).join("");
+    ].filter(Boolean).map((t) => `<small class="legs-tag">${esc(t)}</small>`).join("");
     const row = (label, r, on) => !r.failed
-      ? `<tr class="${on ? "on" : ""}"><td>${esc(label)}${tags(r)}</td><td>${r.distM} m</td><td>${dur(r.walkSec)}</td><td>${dur(r.waitSec)}</td><td>${dur(r.totalSec)}</td></tr>`
-      : `<tr class="none"><td>${esc(label)}</td><td colspan="4">받지 못함</td></tr>`;
+      ? `<tr class="${on ? "on" : ""}"><td>${esc(label)}${tags(r)}</td><td>${r.distM} m</td><td>${dur(r.walkSec)}</td><td>${r.overshootM ? `${r.overshootM} m` : "-"}</td></tr>`
+      : `<tr class="none"><td>${esc(label)}</td><td colspan="3">받지 못함</td></tr>`;
     const label = (x, via) => (via === x.name ? `(가) 집 → ${via}` : `(나) ${via} 거쳐 인도 따라`);
     const first = items[0][1].cmp;
     const html = items.map(([x, e]) => {
@@ -1161,7 +1171,7 @@
       const pick = c.cands.find((r) => r.via === c.chosen && !r.failed) || null;
       const diffs = pick ? routes.map((r) => [r, C.configLegDiff(r, pick.distM, CFG.crosswalks)]).filter(([, d]) => d) : [];
       return `<section class="legs-st"><h4>${esc(x.name)} 시작 · ${esc(routes.map((r) => r.name.replace("경로 ", "")).join("·"))}</h4>` +
-        '<table class="legs-table"><thead><tr><th></th><th>거리</th><th>걷기</th><th>대기</th><th>합계</th></tr></thead><tbody>' +
+        '<table class="legs-table"><thead><tr><th></th><th>거리</th><th>시간</th><th>지나침</th></tr></thead><tbody>' +
         c.cands.map((r) => row(label(x, r.via), r, r.via === c.chosen)).join("") +
         "</tbody></table>" +
         `<p class="legs-pick">${pick ? `고른 길: ${esc(label(x, pick.via))}` : "후보 모두 받지 못함 · 직선 점선"}</p>` +
@@ -1171,7 +1181,8 @@
     }).join("");
     const when = Number.isFinite(first.calcAt) ? C.formatHM(C.kstSecondsOfDay(new Date(first.calcAt))) : "-";
     const spd = `${C.mpsToKmh(first.speedMps).toFixed(1)}km/h${first.speedSaved ? "" : "(기본값)"}`;
-    setHtml($("legs-detail"), html + `<p class="ss-note">계산 시각 ${when} 기준 신호 · 평소 속도 ${spd} · config 거리는 바꾸지 않음</p>`);
+    setHtml($("legs-detail"), html + `<p class="ss-note">시간 = 걷는 시간만 (신호 대기 뺌) · 지나침(시작점을 지나쳐 되돌아오는 거리)은 거리에 포함 · ` +
+      `${LEG_CLOSE_SEC}초 안 차이면 강서로에 더 북쪽에서 나오는 길 · 계산 ${when} · 평소 속도 ${spd} · 집 출발 카드 시간은 고른 길 기준</p>`);
   }
 
   // ───────────────────────── 시작 (map.js · poll.js 를 다 읽은 뒤) ─────────────────────────

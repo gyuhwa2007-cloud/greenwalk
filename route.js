@@ -162,6 +162,25 @@
   }
 
   /**
+   * 집 출발 기준(안내 전·GPS 가 경로 밖) 경로의 첫 걷기 구간 거리를 골목길 기준으로 바꿈:
+   *  첫 걷기 = 고른 골목길 거리(legM, 지나침 포함) + 경로 선에서 시작점 → 첫 횡단보도 끝까지 (config 손입력 distance_m 대신)
+   *  첫 구간이 걷기가 아니거나(이미 횡단보도를 건넘), legM 이 없으면(골목길 못 받음) 그대로
+   * @returns 새 route (segments 복사) 또는 받은 route 그대로
+   */
+  function withHomeLeg(route, legM, crosswalks) {
+    if (!route || !Number.isFinite(legM)) return route;
+    const segs = route.segments || [];
+    const wi = segs.findIndex((s) => s.type === "walk"), ci = segs.findIndex((s) => s.type === "crosswalk");
+    if (wi !== 0 || (ci !== -1 && ci < wi) || segs[0].fromGps) return route;
+    const d = C.configLegDiff(route, legM, crosswalks);
+    if (!d) return route;
+    const out = segs.map((s) => ({ ...s }));
+    out[0].distance_m = d.mineM;
+    out[0].fromLeg = true;
+    return { ...route, segments: out };
+  }
+
+  /**
    * 실시간 신호를 불러올 교차로 id 목록 (T-Data 호출 횟수를 줄이기 위해 필요한 것만).
    *  - 걷는 중(walking=true): 선택한 경로의 "다음 횡단보도" 교차로 하나만
    *  - 결과 보기: 아직 쓸 수 있는 경로들의 남은 횡단보도 교차로 (중복 제거, 최대 maxIds=5곳)
@@ -285,6 +304,6 @@
 
   Object.assign(C, {
     formatHM, formatDuration, resolveRoutes, computeRoute, compareSodOf, sortResults,
-    remainingRoute, signalIdsToPoll, routeSummary, cardOrder, chooseSelected, routeDistanceM, pickDeparture, legTiming,
+    remainingRoute, withHomeLeg, signalIdsToPoll, routeSummary, cardOrder, chooseSelected, routeDistanceM, pickDeparture, legTiming,
   });
 })(typeof window !== "undefined" ? window : globalThis);

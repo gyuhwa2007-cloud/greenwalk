@@ -66,7 +66,7 @@
     // 집 → 시작점 골목길: 이미 받아 둔 상태 (그래서 앱을 열어도 길찾기 서버를 부르지 않아야 함)
     const GC = window.GreenWalkCalc, GCFG = window.GREENWALK_CONFIG;
     const STARTS = [...new Map(GCFG.routes.map((r) => [r.pathNames[0], { name: r.pathNames[0], at: r.path[0] }])).values()];
-    const CMP = { cands: [{ via: "①W", distM: 700, walkSec: 560, waitSec: 0, totalSec: 560, overshootM: 0 }], chosen: "①W", calcAt: Date.now(), speedMps: 1.25, speedSaved: true };
+    const CMP = { v: 3, cands: [{ via: "①W", distM: 700, walkSec: 560, totalSec: 560, overshootM: 0, addedM: 0 }], chosen: "①W", calcAt: Date.now(), speedMps: 1.25, speedSaved: true };
     const legOf = (st) => ({ at: [st.at[0], st.at[1]], line: [[HOME.lat, HOME.lon], [(HOME.lat + st.at[0]) / 2 + 0.0004, (HOME.lon + st.at[1]) / 2], [st.at[0], st.at[1]]], cmp: CMP });
     localStorage.setItem("greenwalk.homeLegs", JSON.stringify({ home: HOME, legs: Object.fromEntries(STARTS.map((st) => [st.name, legOf(st)])) }));
 
@@ -499,12 +499,12 @@
       check("골목길: 받은 선은 localStorage 에 저장 (새 집 기준), 사용자 안내 없음", GC.sameHome(st1.home, nh) &&
         Object.keys(st1.legs).sort().join() === STARTS.map((x) => x.name).sort().join() &&
         Object.values(st1.legs).every((x) => Array.isArray(x.at) && Array.isArray(x.line) && x.line.length >= 3 &&
-          x.cmp && Array.isArray(x.cmp.cands) && x.cmp.cands.every((c) => Number.isFinite(c.totalSec) && Number.isFinite(c.overshootM)) &&
+          x.cmp && Array.isArray(x.cmp.cands) && x.cmp.v === GC.LEG_CMP_VERSION && x.cmp.cands.every((c) => Number.isFinite(c.totalSec) && c.totalSec === c.walkSec && Number.isFinite(c.overshootM) && !("waitSec" in c)) &&
           x.cmp.cands.some((c) => c.via === x.cmp.chosen)) &&
           Object.entries(st1.legs).every(([k, x]) => JSON.stringify(x.cmp.cands.map((c) => c.via)) === JSON.stringify(viasOf(k))) &&
           !/골목길/.test($("home-msg").textContent));
       {
-        // 설정 → 정보 → 골목길 비교: 시작점마다 (가)·(나) 거리·걷기·대기·합계 표 + 고른 길 + config 첫 구간과 차이
+        // 설정 → 정보 → 골목길 비교: 시작점마다 (가)·(나) 거리·시간·지나침 표 + 고른 길 + config 첫 구간과 차이
         $("btn-ss-close").click();
         await sleep(300);
         D.querySelector('[data-open="legs"]').click();
@@ -514,10 +514,11 @@
         const xA = st1.legs[STARTS[0].name];
         const pickA = xA.cmp.cands.find((c) => c.via === xA.cmp.chosen);
         const nRows = Object.values(st1.legs).reduce((n, x) => n + x.cmp.cands.length, 0);
-        check("골목길 비교 시트: 시작점마다 후보 전부 표(거리·걷기·대기·합계), (가) 집 → 시작점·(나) 북쪽 인도 점마다, 고른 길, config 첫 구간 비교, 집 좌표는 안 보임",
+        check("골목길 비교 시트: 시작점마다 후보 전부 표(거리·시간·지나침, 대기 없음), (가) 집 → 시작점·(나) 북쪽 인도 점마다, 고른 길, config 첫 구간 비교, 집 좌표는 안 보임",
           !$("set-sheet").hidden && D.querySelectorAll("#legs-detail table.legs-table").length === nStart &&
           D.querySelectorAll("#legs-detail table.legs-table tbody tr").length === nRows &&
-          /\(가\) 집 → ③W/.test(tx) && /\(나\) ①W 거쳐 인도 따라/.test(tx) && /\(나\) ②W 거쳐 인도 따라/.test(tx) && /합계/.test(tx) &&
+          /\(가\) 집 → ③W/.test(tx) && /\(나\) ①W 거쳐 인도 따라/.test(tx) && /\(나\) ②W 거쳐 인도 따라/.test(tx) && /지나침/.test(tx) && !/대기|합계/.test(D.querySelector("#legs-detail thead").textContent) &&
+          D.querySelectorAll("#legs-detail thead th").length === 4 * nStart && /걷는 시간만/.test(tx) &&
           /고른 길: \((가|나)\)/.test(tx) &&
           /경로 A config 첫 구간 605 m · 골목길 기준 \d+ m/.test(tx) && tx.includes(`${pickA.distM} m`) &&
           !tx.includes(String(nh.lat).slice(0, 7)) && /^\d곳 비교$/.test($("v-legs").textContent) &&
