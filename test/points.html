@@ -54,13 +54,14 @@
       check("config 의 POINTS 가 이름표 달린 점으로 모두 보임", dots.length === names.length &&
         names.every((n) => dots.some((d) => d.dataset.name === n && d.querySelector(".lab").textContent === n)), dots.length + "/" + names.length);
       const code0 = G.code();
-      check("처음 코드 = config 의 POINTS 그대로 (7자리) + 빈 VIA", code0.startsWith("const POINTS = {\n") &&
+      const VIA0 = JSON.stringify(CFG.VIA);
+      check("처음 코드 = config 의 POINTS 그대로 (7자리) + config 의 VIA 그대로", code0.startsWith("const POINTS = {\n") &&
         names.every((n) => code0.includes(`  ${JSON.stringify(n)}: [${CFG.POINTS[n][0].toFixed(7)}, ${CFG.POINTS[n][1].toFixed(7)}],`)) &&
-        /const VIA = \{\};\n$/.test(code0), code0.slice(0, 200));
+        /const VIA = \{[^]*\};\n$/.test(code0), code0.slice(-300));
       // 붙여 넣을 코드는 그대로 실행하면 같은 값이 나와야 함
       const parsed = new Function(code0 + "; return { POINTS, VIA };")();
-      check("코드는 그대로 config.js 에 붙여 넣을 수 있는 JavaScript", JSON.stringify(Object.keys(parsed.POINTS)) === JSON.stringify(names) &&
-        Object.keys(parsed.VIA).length === 0);
+      check("코드는 그대로 config.js 에 붙여 넣을 수 있는 JavaScript", JSON.stringify(Object.keys(parsed.POINTS).sort()) === JSON.stringify(names.slice().sort()) &&
+        JSON.stringify(parsed.VIA) === VIA0, JSON.stringify(parsed.VIA));
 
       // ── 점 끌기: ③W 를 오른쪽으로 40px ──
       const dot = D.querySelector('.pt[data-name="③W"] .dot');
@@ -95,13 +96,13 @@
       }
       await sleep(400);
       const st = G.state();
-      const key = Object.keys(st.via)[0];
+      const key = Object.keys(st.via).find((k) => !(k in CFG.VIA));
       const vName = key && st.via[key][0];
       check("중간 점 추가: 누른 곳 가까운 두 점(③E–④북E) 사이에 중간 점 + 그 자리 좌표", key === "③E>④북E" && st.via[key].length === 1 &&
         !!st.points[vName] && Math.abs(st.points[vName][0] - ((pE[0] + pN[0]) / 2 + 0.00003)) < 2e-5, JSON.stringify(st.via));
       const code1 = G.code();
       const parsed1 = new Function(code1 + "; return { POINTS, VIA };")();
-      check("중간 점 추가: 코드의 VIA 에 나오고, POINTS 에도 그 점", JSON.stringify(parsed1.VIA) === JSON.stringify({ "③E>④북E": [vName] }) &&
+      check("중간 점 추가: 코드의 VIA 에 나오고, POINTS 에도 그 점", JSON.stringify(parsed1.VIA) === JSON.stringify(Object.assign({}, CFG.VIA, { "③E>④북E": [vName] })) &&
         !!parsed1.POINTS[vName] && !!D.querySelector(`.pt.via[data-name="${vName}"]`), code1.slice(-200));
       // 새로 고쳐도 남음 (이 브라우저 임시 저장)
       check("고친 값은 이 브라우저에 임시 저장", JSON.parse(localStorage.getItem(KEY)).via["③E>④북E"][0] === vName);
@@ -109,7 +110,7 @@
       D.getElementById("btn-add").click();
       D.getElementById("btn-del").click();
       await sleep(200);
-      check("중간 점 지우기: VIA·POINTS 에서 빠짐", Object.keys(G.state().via).length === 0 && !G.state().points[vName] && /const VIA = \{\};/.test(G.code()));
+      check("중간 점 지우기: VIA·POINTS 에서 빠짐", JSON.stringify(G.state().via) === VIA0 && !G.state().points[vName] && !G.code().includes(vName));
       check("이모티콘 없음", !/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(D.documentElement.outerHTML));
       window.__shotReady = true;
     } catch (e) {

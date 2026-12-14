@@ -227,6 +227,17 @@
           sl.outline.options.color === "#fff" && sl.leg.getLatLngs().length === 0, m.length);
         const others = Object.values(S.lines).filter((l) => l !== sl && l.leg.getLatLngs().length);
         check("선택 안 된 경로의 골목길만 연한 회색", others.length > 0 && others.every((l) => l.leg.options.color === "#A8B5C8"), others.length);
+        // 지도에 그린 선(골목길 + 경로)이 30m 넘게 왔던 길을 되돌아가면 실패 (예: ③W 를 지나쳤다가 북쪽으로 되돌아와 ④에서 건넘)
+        const drawn = Object.entries(S.lines).map(([id, l]) => {
+          const body = l.main.getLatLngs().length ? l.main : l.dim; // 선택: main(골목길 포함), 선택 안 됨: 회색 골목길 + 연한 경로 선
+          const pts = l.leg.getLatLngs().concat(body.getLatLngs()).map((ll) => [ll.lat, ll.lng]);
+          return { id, n: pts.length, back: C.backtrackM(pts) };
+        });
+        check("지도 선: 모든 경로(골목길 + 경로 선)가 30m 넘게 되돌아가지 않음", drawn.length === 6 && drawn.every((d) => d.n > 3 && d.back <= 30),
+          drawn.map((d) => d.id + ":" + d.back + "m/" + d.n).join(" "));
+        const startName = Object.fromEntries(F.GreenWalkApp.ROUTES.map((r) => [r.id, r.pathNames[0]]));
+        check("지도 선: 경로별 출발점 A=③W, B-1=④북W, B-2·C=④NW, D=②W, E=①W (골목길이 여기서 끝남)",
+          JSON.stringify(startName) === JSON.stringify({ "A": "③W", "B-1": "④북W", "B-2": "④NW", "C": "④NW", "D": "②W", "E": "①W" }), JSON.stringify(startName));
       }
       check("카드: '집 출발 기준' 태그 없음 (안내 전에는 늘 집 출발)", !/집 출발 기준/.test($("cards").textContent) &&
         S.results.every((r) => !r.ok || r.homeBased) && F.GreenWalkApp.calcPos() === null);

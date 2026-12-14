@@ -172,8 +172,8 @@
   }
 
   /** 신호 알약을 횡단보도 점의 어느 쪽에 붙일지 (n/s/e/w) */
-  function pillAnchor(side, w, h) {
-    const g = 6;
+  function pillAnchor(side, w, h, gap) {
+    const g = gap || 6;
     switch (side) {
       case "n": return [w / 2, h + g];
       case "s": return [w / 2, -g];
@@ -280,17 +280,23 @@
     const p = S.map.latLngToContainerPoint([CFG.church.lat, CFG.church.lon]);
     return { left: p.x - PIN_ANCHOR[0], top: p.y - PIN_ANCHOR[1], w: PIN_SIZE[0], h: PIN_SIZE[1] };
   }
-  /** 신호 알약을 붙일 쪽: config 의 labelSide 부터, 도착 핀과 겹치면 다른 쪽 (다 겹치면 labelSide) */
+  /**
+   * 신호 알약을 붙일 쪽과 띄울 거리: config 의 labelSide 부터, 도착 핀과 겹치면 다른 쪽.
+   * 네 쪽이 다 겹치면(핀이 횡단보도 바로 옆) 조금씩 더 띄워 봄. 그래도 겹치면 labelSide 기본 거리
+   */
   function pillSide(cw, w, h) {
-    if (!S.map) return cw.labelSide;
+    const side0 = cw.labelSide || "e";
+    if (!S.map) return { side: side0, gap: 6 };
     const pin = pinRect();
     const p = S.map.latLngToContainerPoint([cw.lat, cw.lon]);
-    const sides = [cw.labelSide || "e"].concat(["n", "s", "e", "w"].filter((x) => x !== cw.labelSide));
-    for (const side of sides) {
-      const a = pillAnchor(side, w, h);
-      if (!C.rectsOverlap({ left: p.x - a[0], top: p.y - a[1], w, h }, pin, 2)) return side;
+    const sides = [side0].concat(["n", "s", "e", "w"].filter((x) => x !== side0));
+    for (const gap of [6, 14, 22, 32, 44]) {
+      for (const side of sides) {
+        const a = pillAnchor(side, w, h, gap);
+        if (!C.rectsOverlap({ left: p.x - a[0], top: p.y - a[1], w, h }, pin, 3)) return { side, gap };
+      }
     }
-    return cw.labelSide;
+    return { side: side0, gap: 6 };
   }
 
   /** 횡단보도 신호 알약 갱신. 선택한 경로(routeKeys)의 횡단보도만 크게, 나머지는 작고 반투명. 출처별 개수를 돌려줌 */
@@ -308,11 +314,12 @@
       const h = sel ? 26 : 20;
       const w = textWidth(pillText(s), 700, sel ? 15 : 12) + (sel ? 10 + 5 + 17 : 8 + 5 + 13) + 2 +
         (pillNote(s) ? textWidth(pillNote(s), 600, 10) + 3 : 0);
-      const side = pillSide(cw, w, h);
-      if (m.html !== html || m.side !== side) {
+      const { side, gap } = pillSide(cw, w, h);
+      if (m.html !== html || m.side !== side || m.gap !== gap) {
         m.html = html;
         m.side = side;
-        m.w = w; m.h = h; m.anchor = pillAnchor(side, w, h);
+        m.gap = gap;
+        m.w = w; m.h = h; m.anchor = pillAnchor(side, w, h, gap);
         m.marker.setIcon(L.divIcon({ className: "sig-icon", html, iconSize: [w, h], iconAnchor: m.anchor }));
         m.marker.setZIndexOffset(sel ? 1100 : 1000);
       }

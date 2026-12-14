@@ -485,6 +485,41 @@
     return { cfgM: Math.round(cfgM), mineM, diffM, big: Math.abs(diffM) > Math.max(60, cfgM * 0.15) };
   }
 
+  /**
+   * 선이 왔던 길을 되돌아간 길이(m): 선을 2m 간격으로 잘게 나눈 뒤,
+   * 선을 따라 간 거리가 긴데(길이 L) 두 점이 서로 nearM(8m) 안이면 "갔다가 돌아옴" → 되돌아간 길이 ≈ (L − 두 점 거리) / 2. 가장 큰 값.
+   * (지도에 그린 선이 횡단보도를 지나쳤다가 되돌아오는지 검사용)
+   */
+  function backtrackM(line, nearM) {
+    const near = nearM || 8;
+    const pts = [];
+    const along = [];
+    let acc = 0;
+    for (let i = 0; i < (line || []).length; i++) {
+      const q = line[i];
+      if (i === 0) { pts.push(q); along.push(0); continue; }
+      const p = line[i - 1];
+      const d = haversineMeters(p[0], p[1], q[0], q[1]);
+      const n = Math.max(1, Math.ceil(d / 2));
+      for (let k = 1; k <= n; k++) {
+        pts.push([p[0] + (q[0] - p[0]) * k / n, p[1] + (q[1] - p[1]) * k / n]);
+        along.push(acc + d * k / n);
+      }
+      acc += d;
+    }
+    let worst = 0;
+    for (let i = 0; i < pts.length; i++) {
+      for (let k = pts.length - 1; k > i; k--) {
+        const L = along[k] - along[i];
+        if (L / 2 <= worst) break;
+        if (L <= 2 * near) break;
+        const d = haversineMeters(pts[i][0], pts[i][1], pts[k][0], pts[k][1]);
+        if (d < near && (L - d) / 2 > worst) { worst = (L - d) / 2; break; }
+      }
+    }
+    return Math.round(worst);
+  }
+
   /** 교회(도착지)에서 radiusM(30m) 안에 들어왔는지 */
   function isArrived(pos, dest, radiusM) {
     if (!pos || !dest) return false;
@@ -493,7 +528,7 @@
 
   Object.assign(C, {
     cleanHome, dashOrigin, cleanLeg, sidewalkLonAt, sameStart, sameHome, osrmFootUrl, parseOsrmLine, legsToFetch, legsRetryAllowed, isArrived,
-    distToLineM, guideStartCheck, lineLengthM, nearestNamed, projectOnLine, legCrossings, chooseLeg, configLegDiff,
+    distToLineM, guideStartCheck, lineLengthM, backtrackM, nearestNamed, projectOnLine, legCrossings, chooseLeg, configLegDiff,
     haversineMeters, gpsNearRoute, pathFromPosition, updateCrossingTrack,
     pruneSamples, isStationary, rectsOverlap, placeBubbles,
   });

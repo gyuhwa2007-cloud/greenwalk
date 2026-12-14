@@ -9,6 +9,7 @@ usage: python build_table.py old_signal_table.json out.json d1114.csv d1115.csv 
      same cycle and phase within FILL_SAME_SEC -> one segment with that plan (filled: "same"),
      otherwise split at the middle: first half = previous segment, second half = next segment (filled: "split").
    The day wraps around (gap after the last segment continues to the first one).
+ - NO_FILL: known irregular times are not filled (stay "no info"; the app compares routes with the worst wait there).
  - BIAS: remaining time reaches 0 about 0.7 s before the state really changes (validated on 13 days),
    so +0.7 s is added to green start/end.
 """
@@ -24,6 +25,8 @@ MAX_SPREAD = 1.5      # 90th pct deviation allowed (s)
 MIN_SEG_MIN = 10      # segments shorter than this are dropped
 FILL_SAME_SEC = 2.0   # gap filling: neighbours with the same cycle and phases this close -> one "same" segment
 DAY = 86400
+# 채우지 않는 시간 (신호가 실제로 불규칙: 추정이 1초 이내 약 40%라 "정보 없음"으로 둠)
+NO_FILL = {(1091, 'WT', 'weekday'): [(7 * 3600 + 52 * 60, 10 * 3600 + 13 * 60)]}
 
 old_path, out_path, files = sys.argv[1], sys.argv[2], sys.argv[3:]
 
@@ -122,8 +125,9 @@ def filled_seg(a, b, c, ph, g, how, ndays):
     return dict(**{'from': hhmm(a), 'to': hhmm(b)}, from_sec=a, to_sec=b, cycle_sec=c, phase_sec=round(ph, 1),
                 green_sec=g, days_seen=0, days_total=ndays, filled=how)
 
-def fill_gaps(segs, ndays):
-    """Fill every gap between measured segments (the day wraps around). Returns the full list sorted by from_sec."""
+def fill_gaps(segs, ndays, no_fill=()):
+    """Fill every gap between measured segments (the day wraps around), except gaps that overlap a no_fill range.
+    Returns the full list sorted by from_sec."""
     if not segs:
         return segs
     segs = sorted(segs, key=lambda x: x['from_sec'])
@@ -133,6 +137,8 @@ def fill_gaps(segs, ndays):
         a = p['to_sec']
         b = n['from_sec'] if i + 1 < len(segs) else n['from_sec'] + DAY   # last -> first of the (next) day
         if b <= a:
+            continue
+        if any(a < y1 and y0 < b for y0, y1 in no_fill):   # 불규칙한 시간 → 채우지 않음
             continue
         pieces = []
         d = ((n['phase_sec'] - p['phase_sec'] + p['cycle_sec'] / 2) % p['cycle_sec']) - p['cycle_sec'] / 2
@@ -170,7 +176,7 @@ table = dict(
                 'phase_sec 에는 잔여시간 보정 +0.7초가 이미 들어 있다.'),
     validation=('18일 데이터(평일 11·토 4·일 3)로 하루씩 빼고 같은 요일종류의 다른 날만 써서 실제 초록 시작을 맞혀 본 결과(관측 구간): '
                 '1179·21179·3162는 평일 99%·토 98~99%·일 85~100%가 1초 이내(2초 이내 99.6~100%). 915 SW는 2초 이내 97~100%(1초짜리 가짜 초록 제외). '
-                '1091 WT는 평일 1초 이내 95%(7:52~10:13 불규칙). 채운(filled, 추정) 구간은 1초 이내 62%(same 76~99%, split 56~59%).'),
+                '1091 WT는 평일 1초 이내 95%(7:52~10:13 불규칙 → 채우지 않고 정보 없음). 채운(filled, 추정) 구간은 1초 이내 약 64%(same 76~99%, split 56~59%).'),
     crosswalks=[],
 )
 for iid, dirs in TARGET.items():
@@ -180,13 +186,14 @@ for iid, dirs in TARGET.items():
         sched = {}
         for dtp in ('weekday', 'saturday', 'sunday'):
             s = sub[sub.dtype == dtp]
-            sched[dtp] = fill_gaps(build(s[s.kind == 'start'], s[s.kind == 'end'], len(days_by_type[dtp])), len(days_by_type[dtp]))
+            sched[dtp] = fill_gaps(build(s[s.kind == 'start'], s[s.kind == 'end'], len(days_by_type[dtp])), len(days_by_type[dtp]),
+                                   NO_FILL.get((iid, d, dtp), ()))
         c['directions'][d] = dict(actuated=False, schedules=sched)
     if iid == 915:
         c['note'] = ('SW: 고정 주기. 18일 검증(1초짜리 가짜 초록 제외)에서 예정 시각 ±2초 '
                      '(평일 99.7%, 토 97%, 일 98%). 감응식 아님.')
     if iid == 1091:
-        c['note'] = (c.get('note', '') + ' / 평일 7:52~10:13 은 주기가 불규칙해 관측 구간이 없음 → 앞뒤 구간으로 채운 추정(split, 1초 이내 약 40%). 나머지 시간은 2초 이내 거의 100%.').strip(' /')
+        c['note'] = (c.get('note', '') + ' / 평일 7:52~10:13 은 주기가 불규칙해 신호표에서 빠짐(채우지 않음, 그 시간은 정보 없음 → 경로 비교는 최악 대기). 나머지 시간은 2초 이내 거의 100%.').strip(' /')
     table['crosswalks'].append(c)
 
 json.dump(table, open(out_path, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)

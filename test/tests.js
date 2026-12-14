@@ -476,9 +476,8 @@
       const m1091 = C.makeSignalModel(R, 1091, "WT", { dow: "mon" });
       check("1091 WT 평일 11:30 → 신호표 예측", m1091.stateAt(11.5 * 3600).source === "table" && m1091.stateAt(11.5 * 3600).reliable,
         J(m1091.stateAt(11.5 * 3600)));
-      check("1091 WT 평일 09:00 → 불규칙한 7:52~10:13 은 관측 구간이 없어 앞뒤 구간으로 채운 추정(split)",
-        m1091.stateAt(9 * 3600).source === "table" && m1091.stateAt(9 * 3600).estimate &&
-        C.scheduleSegment(R, 1091, "WT", "weekday", 9 * 3600).filled === "split", J(m1091.stateAt(9 * 3600)));
+      check("1091 WT 평일 09:00 → 정보 없음 (불규칙한 7:52~10:13 은 채우지 않음)", m1091.stateAt(9 * 3600).source === "none" &&
+        C.scheduleSegment(R, 1091, "WT", "weekday", 9 * 3600) === null, J(m1091.stateAt(9 * 3600)));
       check("config: crosswalks 에 actuated 표시 없음", !Object.values(CFG.crosswalks).some((c) => c.actuated));
       check("①② 경로 사용: displayOnlySignals 없음, crosswalks 에 ① 3162 남쪽·② 1091 WT",
         !("displayOnlySignals" in CFG) && CFG.crosswalks.myeongdeokSouth.crosswalk_id === 3162 &&
@@ -496,8 +495,8 @@
         rE.steps[1].crosswalkId === 3162 && rE.steps[1].source === "table", J(all6.map((r) => r.route.id + ":" + r.ok)));
       const rD9 = CR(C.resolveRoutes(CFG).find((r) => r.id === "D"), R, 1.25, 9 * 3600 - 420,
         { marginSec: 5, modelFor: (id, dir) => C.makeSignalModel(R, id, dir, { dow: "mon" }) });
-      check("경로 D 평일 09시 도착: ② 는 채운 구간 → 신호표 숫자로 계산 + 카드 '추정 포함'",
-        rD9.ok && !rD9.unreliable && rD9.steps[1].source === "table" && rD9.steps[1].estimate && C.routeSummary(rD9, false).estimate, J(rD9.steps && rD9.steps[1]));
+      check("경로 D 평일 09시 도착: ② 정보 없음 → '신호 정보 없는 횡단보도 포함'(최악 대기로 비교), 추정 아님",
+        rD9.ok && rD9.unreliable && rD9.steps[1].source === "none" && rD9.worstArriveSod > rD9.arriveSod && !rD9.steps[1].estimate);
       check("실제 값: 평일 15:30 1179 ET → 18일치로 관측 구간이 생김 (추정 아님)",
         C.makeSignalModel(R, 1179, "ET", { dow: "mon" }).stateAt(15.5 * 3600).source === "table" &&
         !C.makeSignalModel(R, 1179, "ET", { dow: "mon" }).stateAt(15.5 * 3600).estimate);
@@ -507,18 +506,20 @@
           C.scheduleSegment(R, cw.crosswalk_id, cw.direction, "weekday", t))]);
         check("화요일 15:00~15:30: 경로의 모든 횡단보도가 신호표 관측 구간 (정보 없음·추정 없음)",
           tue.every(([, ss]) => ss.every((x) => x && !x.filled)), J(tue.map(([cw, ss]) => cw.short + ":" + ss.map((x) => (x ? x.filled || "관측" : "없음")).join("/"))));
-        // 빈 구간 채움: 방향·요일마다 0~24시가 빈틈·겹침 없이 이어짐, filled 는 same/split 만, 관측 구간은 days_seen ≥ 1
+        // 빈 구간 채움: 방향·요일마다 0~24시가 빈틈·겹침 없이 이어짐 (1091 WT 평일 07:53~10:13 불규칙만 비워 둠),
+        // filled 는 same/split 만, 관측 구간은 days_seen ≥ 1
         let holes = 0, badFill = 0;
-        for (const cw of R.crosswalks) for (const v of Object.values(cw.directions)) for (const ty of ["weekday", "saturday", "sunday"]) {
+        for (const cw of R.crosswalks) for (const [dn, v] of Object.entries(cw.directions)) for (const ty of ["weekday", "saturday", "sunday"]) {
           let pos = 0;
           for (const x of (v.schedules[ty] || []).slice().sort((p, q) => p.from_sec - q.from_sec)) {
-            if (x.from_sec !== pos) holes++;
+            const keepHole = cw.id === 1091 && dn === "WT" && ty === "weekday" && pos === 7 * 3600 + 53 * 60 && x.from_sec === 10 * 3600 + 13 * 60;
+            if (x.from_sec !== pos && !keepHole) holes++;
             pos = x.to_sec;
             if (x.filled ? !["same", "split"].includes(x.filled) || x.days_seen !== 0 : !(x.days_seen >= 1)) badFill++;
           }
           if (pos !== 86400) holes++;
         }
-        check("실제 신호표: 빈 구간은 앞뒤 구간으로 채움 → 방향·요일마다 0~24시 빈틈·겹침 없음, filled = same/split",
+        check("실제 신호표: 빈 구간은 앞뒤 구간으로 채움 → 방향·요일마다 0~24시 빈틈·겹침 없음(1091 평일 아침 불규칙만 정보 없음), filled = same/split",
           holes === 0 && badFill === 0 && R.days_used.weekday.length === 11 && R.days_used.saturday.length === 4 && R.days_used.sunday.length === 3,
           holes + " / " + badFill);
       }
@@ -787,8 +788,10 @@
           C.chooseLeg({ totalSec: 480 }, null) === "a" && C.chooseLeg(null, { totalSec: 1 }) === "b" && C.chooseLeg(null, null) === null);
         const RA = C.resolveRoutes(CFG).find((r) => r.id === "A"), RB = C.resolveRoutes(CFG).find((r) => r.id === "B-1");
         const dA = C.configLegDiff(RA, 640, X), dA2 = C.configLegDiff(RA, 800, X), dB = C.configLegDiff(RB, 640, X);
-        check("config 첫 구간과 비교: 경로 A 605m vs 골목길 640m → +35m(작음), 800m → 차이 큼, 경로 B-1 은 시작점 → ④ 북쪽까지 인도 거리 더함",
-          dA.cfgM === 605 && dA.diffM === 35 && !dA.big && dA2.big && dB.cfgM === 751 && dB.mineM > 640 + 100, J([dA, dA2, dB]));
+        const RB3 = Object.assign({}, RB, { path: [CFG.POINTS["③W"]].concat(RB.path) });
+        const dB3 = C.configLegDiff(RB3, 640, X);
+        check("config 첫 구간과 비교: 경로 A 605m vs 골목길 640m → +35m(작음), 800m → 차이 큼, B-1 은 시작점 = ④ 북쪽 횡단보도 끝이라 더할 것 없음, 시작점이 횡단보도 앞이면 그 인도 거리 더함",
+          dA.cfgM === 605 && dA.diffM === 35 && !dA.big && dA2.big && dB.cfgM === 751 && dB.mineM === 640 && dB3.mineM > 640 + 100, J([dA, dA2, dB, dB3]));
       }
 
       // 골목길 선 정리: 강서로 서쪽 인도선(config POINTS 를 이은 선) 동쪽(차도 안)으로 들어간 부분 자르기
@@ -916,7 +919,8 @@
         h.indexOf('src="kakao-map.js"') > 0 && h.indexOf('src="kakao-map.js"') < h.indexOf('src="map.js"'));
       check("카카오맵: 선·알약을 누른 click 은 지도 빈 곳 누름으로 치지 않음 (0.5초)", /Date\.now\(\) - \(A\.layerTapAt \|\| 0\) < 500/.test(a) &&
         /markLayerTap\(\);/.test(a));
-      check("신호 알약이 도착 핀을 피함 (pillSide)", /function pillSide/.test(a) && /rectsOverlap\([^)]*pin, 2\)/.test(a));
+      check("신호 알약이 도착 핀을 피함 (pillSide: 네 쪽 다 겹치면 조금씩 더 띄움)", /function pillSide/.test(a) && /rectsOverlap\([^)]*pin, 3\)/.test(a) &&
+        /for \(const gap of \[6, 14, 22, 32, 44\]\)/.test(a));
     }
     // ── 이모티콘 금지: 모든 파일 ──
     if (sources && sources.files && Object.values(sources.files).every((x) => typeof x === "string")) {
@@ -1060,9 +1064,41 @@
         routes.every((r) => r.path.length >= 3 && /W$/.test(r.pathNames[0]) && r.pathNames[r.pathNames.length - 1] === "교회" &&
           r.path[r.path.length - 1][0] === CFG.church.lat && r.path[r.path.length - 1][1] === CFG.church.lon));
       const startOf = (id) => routes.find((r) => r.id === id).path[0];
-      check("경로 선(path): 경로마다 자기 강서로 도착 지점 (A·B·C = ③W, D = ②W, E = ①W)",
-        ["A", "B-1", "B-2", "C"].every((id) => same(startOf(id), "③W")) && same(startOf("D"), "②W") && same(startOf("E"), "①W"),
-        ["A", "D", "E"].map((id) => startOf(id).join(",")).join(" | "));
+      const START_OF = { "A": "③W", "B-1": "④북W", "B-2": "④NW", "C": "④NW", "D": "②W", "E": "①W" };
+      check("경로 선(path): 경로마다 자기 출발점 = 첫 횡단보도 바로 앞 서쪽 인도 (A=③W, B-1=④북W, B-2·C=④NW, D=②W, E=①W)",
+        routes.length === 6 && routes.every((r) => r.pathNames[0] === START_OF[r.id] && same(startOf(r.id), START_OF[r.id])),
+        routes.map((r) => r.id + ":" + r.pathNames[0]).join(" "));
+      check("경로 선(path): 출발점은 모두 강서로 서쪽 인도선 위의 점 (골목길이 여기서 끝남)",
+        routes.every((r) => CFG.SIDEWALK_W_NAMES.includes(r.pathNames[0])));
+      check("되돌아감 검사: 곧은 선 0m, 50m 갔다가 같은 길로 돌아오면 약 50m, 좁은 ㄷ자(옆으로 4m)도 잡음",
+        C.backtrackM([[37.549, 126.836], [37.548, 126.836]]) === 0 &&
+        Math.abs(C.backtrackM([[37.549, 126.836], [37.5485, 126.836], [37.54895, 126.836]]) - 50) <= 2 &&
+        C.backtrackM([[37.549, 126.836], [37.5485, 126.836], [37.5485, 126.83605], [37.54895, 126.83605]]) > 30 &&
+        C.backtrackM([[37.549, 126.836], [37.5485, 126.836], [37.5485, 126.8364], [37.549, 126.8364]]) === 0);
+      check("경로 선(path): 어떤 경로도 30m 넘게 왔던 길을 되돌아가지 않음 (VIA 포함, 2m 간격)",
+        routes.every((r) => C.backtrackM(r.path) <= 30), routes.map((r) => r.id + ":" + C.backtrackM(r.path) + "m").join(" "));
+      check("경로 선(path): 강서로 서쪽 인도선도 되돌아가지 않음", C.backtrackM(CFG.GANGSEO_SIDEWALK_W) <= 30, C.backtrackM(CFG.GANGSEO_SIDEWALK_W) + "m");
+      // OSM 강서로 중심선(way 517278695, ④ 남쪽에서 동쪽으로 휨) — 인도선은 여기서 서쪽으로 10~20m (차도 위가 아님)
+      const OSM_CENTER = [[37.54797, 126.8363198], [37.5477678, 126.83632], [37.54717, 126.83632], [37.54702, 126.8363251], [37.54676, 126.83634],
+        [37.546523, 126.8363795], [37.54646, 126.83639], [37.5464178, 126.8364002], [37.5462208, 126.8364477], [37.54617, 126.83646],
+        [37.5459715, 126.8365451], [37.5458018, 126.8366203]];
+      const dense = (ln) => ln.flatMap((q, i) => i ? Array.from({ length: 10 }, (_, k) => [ln[i - 1][0] + (q[0] - ln[i - 1][0]) * (k + 1) / 10, ln[i - 1][1] + (q[1] - ln[i - 1][1]) * (k + 1) / 10]) : [q]);
+      const swSouth = CFG.GANGSEO_SIDEWALK_W.filter((q) => q[0] < 37.5477 && q[0] > 37.5458);
+      const between = (r, a, b) => { const p = r.path; const i = p.findIndex((q) => same(q, a)), k = p.findIndex((q) => same(q, b)); return p.slice(i, k + 1); };
+      const cRoute = between(routes.find((r) => r.id === "C"), "④남W", "⑤W");
+      const offs = (ln) => dense(ln).map((q) => C.distToLineM({ lat: q[0], lon: q[1] }, OSM_CENTER));
+      check("경로 선(path): ④ 남쪽 휘는 구간에서 C 선·서쪽 인도선이 OSM 강서로 중심선에서 10~20m (차도로 안 들어감)",
+        cRoute.length >= 5 && swSouth.length >= 4 && offs(cRoute).every((d) => d >= 10 && d <= 20) && offs(swSouth).every((d) => d >= 10 && d <= 20),
+        Math.min(...offs(cRoute)).toFixed(1) + "~" + Math.max(...offs(cRoute)).toFixed(1));
+      const aRoute = between(routes.find((r) => r.id === "A"), "④남E", "⑤E");
+      check("경로 선(path): 같은 구간 동쪽 인도(④남E → ⑤E)도 중심선에서 10~20m",
+        aRoute.length >= 5 && offs(aRoute).every((d) => d >= 10 && d <= 20), Math.min(...offs(aRoute)).toFixed(1) + "~" + Math.max(...offs(aRoute)).toFixed(1));
+      check("config: ⑤ = OSM 강서로 횡단보도 점(node 5321129065) 을 가운데로, 길이 25m",
+        near(cwc("church915").lat, 37.5458018, 2e-6) && near(cwc("church915").lon, 126.8366203, 2e-6) &&
+        Math.abs(C.haversineMeters(cwc("church915").ends[0][0], cwc("church915").ends[0][1], cwc("church915").ends[1][0], cwc("church915").ends[1][1]) - 25) < 0.5);
+      check("config: 교회 = OSM 건물(way 477484969) 서쪽 벽 가운데, ⑤E 에서 남동쪽 50m 안",
+        near(CFG.church.lat, 37.5455314, 1e-6) && near(CFG.church.lon, 126.8370871, 1e-6) &&
+        C.haversineMeters(PT["⑤E"][0], PT["⑤E"][1], CFG.church.lat, CFG.church.lon) < 50 && CFG.church.lat < PT["⑤E"][0]);
       check("경로 선(path): 건너는 횡단보도의 양 끝을 모두 지남",
         routes.every((r) => r.segments.filter((x) => x.type === "crosswalk").every((x) => has(r.path, x.ends[0]) && has(r.path, x.ends[1]))),
         routes.map((r) => r.id).join());
