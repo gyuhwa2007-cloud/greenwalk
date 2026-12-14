@@ -243,14 +243,26 @@
    * sidewalk: 서쪽 인도선 [[lat, lon], ...] (config GANGSEO_SIDEWALK_W) 또는 경도 숫자
    */
   function cleanLeg(line, start, sidewalk, opts) {
+    return cleanLegInfo(line, start, sidewalk, opts).line;
+  }
+  /**
+   * cleanLeg 와 같고, 끊은 곳(cut)과 "지나침"도 알려 줌:
+   *  overshootM = 끊은 곳이 시작점보다 남쪽(남쪽으로 가는 길 기준으로 시작점을 지나침)이면
+   *               거기서 인도를 따라 북쪽 시작점까지 되돌아오는 거리(m), 아니면 0
+   *  지나침이 opts.snapM(12m) 이하면 옆길 가운데선이 강서로에 닿는 자리(옆길 폭의 반)라서
+   *  선은 끊은 곳(과 그 앞 20m) 대신 바로 시작점(옆길 모서리)으로 이음 (그림에 갈고리 없음). overshootM 은 그대로 알려 줌
+   * @returns {{line, cut: [lat, lon]|null, overshootM}}
+   */
+  function cleanLegInfo(line, start, sidewalk, opts) {
     const o = opts || {};
     const ok = (q) => Array.isArray(q) && Number.isFinite(q[0]) && Number.isFinite(q[1]);
     const pts = (line || []).filter(ok);
     const sw = Number.isFinite(sidewalk) ? sidewalk : (Array.isArray(sidewalk) ? sidewalk.filter(ok) : []);
-    if (pts.length < 2 || !start || (!Number.isFinite(sw) && sw.length < 2)) return pts;
+    const raw = { line: pts, cut: null, overshootM: 0 };
+    if (pts.length < 2 || !start || (!Number.isFinite(sw) && sw.length < 2)) return raw;
     const lonAt = (lat) => sidewalkLonAt(sw, lat);
     const east = (q) => q[1] - lonAt(q[0]); // 0 이상 = 인도선 위 또는 동쪽(차도 쪽)
-    if (east(pts[0]) >= 0) return pts;
+    if (east(pts[0]) >= 0) return raw;
     const out = [pts[0]];
     let cut = null;
     for (let i = 1; i < pts.length; i++) {
@@ -276,14 +288,21 @@
     }
     out.push(cut);
     // 인도선을 따라 시작점까지: 끊은 곳과 시작점 사이(위도)의 인도선 점들
-    if (!Number.isFinite(sw)) {
-      const lo = Math.min(cut[0], start[0]), hi = Math.max(cut[0], start[0]);
-      const between = sw.filter((q) => q[0] > lo + 1e-7 && q[0] < hi - 1e-7)
-        .sort((p1, p2) => (cut[0] > start[0] ? p2[0] - p1[0] : p1[0] - p2[0]));
-      for (const q of between) out.push([q[0], q[1]]);
-    }
-    out.push([start[0], start[1]]); // 시작점은 인도선 위
-    return removeSpikes(out, o.spikeM || 30);
+    const walk = [cut].concat(Number.isFinite(sw) ? [] : sidewalkBetween(sw, cut[0], start[0]), [[start[0], start[1]]]);
+    const overshootM = cut[0] < start[0] - 1e-7 ? lineLengthM(walk) : 0;
+    if (overshootM > 0 && overshootM <= (o.snapM == null ? 12 : o.snapM)) {
+      // 옆길 가운데선의 끝 20m(교차로 입구)는 버리고 그 앞에서 바로 시작점(모서리)으로
+      out.pop();
+      while (out.length > 1 && haversineMeters(out[out.length - 1][0], out[out.length - 1][1], cut[0], cut[1]) < 20) out.pop();
+      out.push([start[0], start[1]]);
+    } else for (const q of walk.slice(1)) out.push(q); // 시작점은 인도선 위
+    return { line: removeSpikes(out, o.spikeM || 30), cut, overshootM };
+  }
+  /** 인도선 점들 중 위도 fromLat 과 toLat 사이(양 끝 제외)를 from → to 순서로 */
+  function sidewalkBetween(sw, fromLat, toLat) {
+    const lo = Math.min(fromLat, toLat), hi = Math.max(fromLat, toLat);
+    return sw.filter((q) => q[0] > lo + 1e-7 && q[0] < hi - 1e-7)
+      .sort((p1, p2) => (fromLat > toLat ? p2[0] - p1[0] : p1[0] - p2[0])).map((q) => [q[0], q[1]]);
   }
 
   /** 앞뒤로 되돌아가는 짧은 꺾임(양쪽 중 짧은 쪽이 limitM 이하) 과 겹친 점을 지움. 처음·마지막 점은 그대로 */
@@ -312,7 +331,7 @@
    * 골목길을 (다시) 받아야 하는 시작점. 저장은 시작점 이름별: legs["③W"] = { at: [lat, lon], line: [[lat, lon]...] | null, cmp }
    * starts: [{ name: "③W", at: [lat, lon] }]
    * why: "new"(저장 없음·집이 바뀜·예전 좌표 키 저장) / "moved"(시작점 좌표가 바뀜) → 바로 받기,
-   *      "nocmp"(두 길 비교 전에 받은 것) → opts.requireCmp 일 때만, 바로 받기
+   *      "nocmp"(후보 비교 전에 받은 것, cmp.cands 없음 = 예전 두 길 형식 포함) → opts.requireCmp 일 때만, 바로 받기
    *      "failed"(받기 실패, 직선 점선) → opts.includeFailed 일 때만 (앱을 열 때 하루 3번까지)
    * @returns {[{name, at, why}]}
    */
@@ -329,7 +348,7 @@
       const ok = e && typeof e === "object" && !Array.isArray(e) && Array.isArray(e.at);
       if (!ok) out.push({ name: st.name, at: st.at, why: "new" });
       else if (!sameStart(e.at, st.at)) out.push({ name: st.name, at: st.at, why: "moved" });
-      else if (cmpToo && !e.cmp) out.push({ name: st.name, at: st.at, why: "nocmp" }); // 두 길 비교 전에 받은 것
+      else if (cmpToo && !(e.cmp && Array.isArray(e.cmp.cands))) out.push({ name: st.name, at: st.at, why: "nocmp" }); // 후보 비교 전(예전 형식)에 받은 것
       else if (failedToo && !e.line) out.push({ name: st.name, at: st.at, why: "failed" });
     }
     return out;
@@ -455,12 +474,58 @@
     }
     return out.sort((a, b) => a.alongM - b.alongM);
   }
-  /** 두 길 중 시간이 적은 쪽: "a"(집 → 시작점 그대로) / "b"(가까운 강서로 인도 점 → 인도 따라) / null(둘 다 없음) */
-  function chooseLeg(a, b) {
-    if (!a && !b) return null;
-    if (!b) return "a";
-    if (!a) return "b";
-    return b.totalSec < a.totalSec ? "b" : "a";
+  /**
+   * 후보 중 고르기: totalSec 가장 작은 것. 그것과 closeSec(15초) 이내인 후보가 여럿이면 강서로에 더 북쪽에서 나오는 것
+   *  (joinLat = 골목길이 강서로 서쪽 인도에 처음 닿는 위도, 1m 안쪽 차이는 같은 곳 → 시간 적은 쪽. 없으면 names 순서)
+   * cands: [{ via, totalSec, joinLat? }], names: 서쪽 인도 점 이름 (북 → 남). @returns via 이름 | null
+   */
+  function chooseCandidate(cands, names, closeSec) {
+    const ok = (cands || []).filter((c) => c && Number.isFinite(c.totalSec));
+    if (!ok.length) return null;
+    const min = Math.min(...ok.map((c) => c.totalSec));
+    const idx = (c) => { const i = (names || []).indexOf(c.via); return i < 0 ? Infinity : i; };
+    const north = (c) => (Number.isFinite(c.joinLat) ? c.joinLat : -idx(c) * 1e-3);
+    const pool = ok.filter((c) => c.totalSec <= min + (closeSec == null ? 15 : closeSec));
+    pool.sort((a, b) => (Math.abs(north(a) - north(b)) > 1e-5 ? north(b) - north(a) : a.totalSec - b.totalSec));
+    return pool[0].via;
+  }
+  /**
+   * 집 → 시작점 골목길 후보 전부 (시작점 하나):
+   *  (가) via = 시작점: 집 → 시작점 OSRM 선
+   *  (나) via = 시작점보다 북쪽(names 순서상 앞)의 서쪽 인도 점 하나하나: 집 → 그 점 OSRM 선 → 서쪽 인도를 따라 남쪽 시작점까지
+   *  OSRM 선은 cleanLeg 로 정리. 강서로 인도에 닿는 곳이 시작점보다 남쪽이면(지나침) 되돌아오는 거리(overshootM)를
+   *  후보 거리·시간에 그대로 더함 (경로 선이 시작점에서 다시 남쪽으로 가므로 그만큼 헛걸음) → 숨기지 않음
+   * o = { start: {name, at}, names, points, sidewalk, raw(name) → OSRM 선|null, stats(line) → {distM, walkSec, waitSec, totalSec, ...}|null, speedMps, closeSec }
+   * @returns {{ cands: [{via, distM, walkSec, waitSec, totalSec, overshootM, ...}|{via, failed: true}], lines: {via: line}, chosen }}
+   */
+  function legCandidates(o) {
+    const st = o.start, names = o.names || [], sw = o.sidewalk;
+    const k = names.indexOf(st.name);
+    const vias = (k < 0 ? [] : names.slice(0, k)).concat([st.name]);
+    const cands = [], lines = {};
+    for (const via of vias) {
+      const raw = o.raw(via);
+      if (!raw) { cands.push({ via, failed: true }); continue; }
+      const at = via === st.name ? st.at : o.points[via];
+      const info = cleanLegInfo(raw, at, sw);
+      let line = info.line;
+      if (via !== st.name) line = line.concat(Array.isArray(sw) ? sidewalkBetween(sw, at[0], st.at[0]) : [], [[st.at[0], st.at[1]]]);
+      // 지나침: 시작점 기준 (인도에 닿은 곳 → 북쪽 시작점까지)
+      const cut = info.cut;
+      const overshootM = cut && cut[0] < st.at[0] - 1e-7
+        ? Math.round(lineLengthM([cut].concat(Array.isArray(sw) ? sidewalkBetween(sw, cut[0], st.at[0]) : [], [st.at]))) : 0;
+      let r = null;
+      try { r = o.stats ? o.stats(line) : null; } catch { r = null; }
+      const sp = o.speedMps || 1.25;
+      if (!r) { const d = lineLengthM(line); r = { distM: Math.round(d), walkSec: d / sp, waitSec: 0, totalSec: d / sp }; }
+      const add = overshootM / sp;
+      const c = Object.assign({}, r, { via, overshootM, joinLat: cut ? Math.round(cut[0] * 1e6) / 1e6 : null, distM: Math.round(r.distM + overshootM),
+        walkSec: Math.round(r.walkSec + add), waitSec: Math.round(r.waitSec || 0), totalSec: Math.round(r.totalSec + add) });
+      delete c.items;
+      cands.push(c);
+      lines[via] = line;
+    }
+    return { cands, lines, chosen: chooseCandidate(cands, names, o.closeSec) };
   }
   /**
    * config 첫 구간 거리("출발 → ③ 다이소 앞" 605m 등)와 골목길 기준 거리 비교 (바꾸지 않고 알려 주기만)
@@ -528,7 +593,7 @@
 
   Object.assign(C, {
     cleanHome, dashOrigin, cleanLeg, sidewalkLonAt, sameStart, sameHome, osrmFootUrl, parseOsrmLine, legsToFetch, legsRetryAllowed, isArrived,
-    distToLineM, guideStartCheck, lineLengthM, backtrackM, nearestNamed, projectOnLine, legCrossings, chooseLeg, configLegDiff,
+    distToLineM, guideStartCheck, lineLengthM, backtrackM, nearestNamed, projectOnLine, legCrossings, chooseCandidate, legCandidates, cleanLegInfo, configLegDiff,
     haversineMeters, gpsNearRoute, pathFromPosition, updateCrossingTrack,
     pruneSamples, isStationary, rectsOverlap, placeBubbles,
   });

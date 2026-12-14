@@ -744,8 +744,9 @@
         C.legsRetryAllowed(null, "2026-12-10", 3) && C.legsRetryAllowed({ date: "2026-12-10", count: 2 }, "2026-12-10", 3) &&
         !C.legsRetryAllowed({ date: "2026-12-10", count: 3 }, "2026-12-10", 3) && C.legsRetryAllowed({ date: "2026-12-09", count: 3 }, "2026-12-10", 3));
 
-      check("골목길: 두 길 비교 전에 받은 것(cmp 없음)은 requireCmp 일 때 'nocmp' → 바로 다시 받음",
-        names(C.legsToFetch({ home: h0, legs: { "③W": { at: starts[0].at, line: [[1, 2]] }, "②W": { at: starts[2].at, line: [[1, 2]], cmp: {} } } }, h0, starts, { requireCmp: true })) === "③W:nocmp" &&
+      check("골목길: 후보 비교 전에 받은 것(cmp 없음·예전 두 길 형식 {via, a, b})은 requireCmp 일 때 'nocmp' → 바로 다시 받음, cmp.cands 있으면 그대로",
+        names(C.legsToFetch({ home: h0, legs: { "③W": { at: starts[0].at, line: [[1, 2]] }, "②W": { at: starts[2].at, line: [[1, 2]], cmp: { cands: [] } } } }, h0, starts, { requireCmp: true })) === "③W:nocmp" &&
+        names(C.legsToFetch({ home: h0, legs: { "③W": { at: starts[0].at, line: [[1, 2]], cmp: { via: "①W", a: {}, b: null, chosen: "a" } }, "②W": { at: starts[2].at, line: [[1, 2]], cmp: { cands: [] } } } }, h0, starts, { requireCmp: true })) === "③W:nocmp" &&
         C.legsToFetch({ home: h0, legs: { "③W": { at: starts[0].at, line: [[1, 2]] }, "②W": { at: starts[2].at, line: [[1, 2]] } } }, h0, starts).length === 0);
 
       // 집 → 시작점 두 길 비교: (가) 집 → 시작점 그대로 / (나) 가장 가까운 서쪽 인도 점 → 인도 따라 시작점
@@ -783,9 +784,49 @@
         check("골목길 시간: 그 시간대 신호 정보 없음 → 최악 대기(주기 − 초록 = 80초)", tw.waitSec === 80 && tw.worstUsed === 1, J(tw));
         const tn = C.legTiming(line100, [{ kind: "signal", key: "k", alongM: 30 }], cw1, { speedMps: 1, nowSod: 0, marginSec: 0, modelFor: null });
         check("골목길 시간: 신호표를 못 읽으면 대기 0 + 신호 정보 없음으로 셈", tn.waitSec === 0 && tn.noData === 1);
-        check("골목길 비교: 시간이 적은 쪽 (같으면 (가)), 한쪽만 있으면 그쪽, 둘 다 없으면 null",
-          C.chooseLeg({ totalSec: 500 }, { totalSec: 480 }) === "b" && C.chooseLeg({ totalSec: 480 }, { totalSec: 480 }) === "a" &&
-          C.chooseLeg({ totalSec: 480 }, null) === "a" && C.chooseLeg(null, { totalSec: 1 }) === "b" && C.chooseLeg(null, null) === null);
+        const NM = CFG.SIDEWALK_W_NAMES;
+        check("골목길 후보 고르기: 합계 시간 가장 적은 것, 15초 이내면 강서로에 더 북쪽에서 나오는 것, 같은 곳이면 시간 적은 것, 실패는 빼고, 다 없으면 null",
+          C.chooseCandidate([{ via: "③W", totalSec: 300, joinLat: 37.549 }, { via: "②W", totalSec: 310, joinLat: 37.5508 }], NM, 15) === "②W" &&
+          C.chooseCandidate([{ via: "③W", totalSec: 300, joinLat: 37.549 }, { via: "②W", totalSec: 316, joinLat: 37.5508 }], NM, 15) === "③W" &&
+          C.chooseCandidate([{ via: "④북W", totalSec: 299, joinLat: 37.54797 }, { via: "④NW", totalSec: 291, joinLat: 37.54797 }], NM, 15) === "④NW" &&
+          C.chooseCandidate([{ via: "③W", totalSec: 300 }, { via: "①W", totalSec: 312 }], NM, 15) === "①W" &&
+          C.chooseCandidate([{ via: "①W", failed: true }, { via: "③W", totalSec: 900 }], NM, 15) === "③W" &&
+          C.chooseCandidate([{ via: "①W", failed: true }], NM, 15) === null);
+        // 후보 전부: 시작점 ③W, 집은 ③ 서쪽 (가짜 좌표, 경도 126.833 줄). (가) OSRM 은 남쪽 ④ 옆길로 강서로에 나가 북쪽으로 되돌아옴(지나침 약 140m)
+        const HX = [37.5500, 126.8330], LON_W = 126.8330;
+        const RAW = {
+          "③W": [HX, [37.5482, LON_W], [37.5482, 126.8363], [PT["③W"][0], 126.8363], PT["③W"]],
+          "②W": [HX, [PT["②W"][0], LON_W], [PT["②W"][0], 126.8363], PT["②W"]],
+          "①W": [HX, [PT["①W"][0], LON_W], [PT["①W"][0], 126.8363], PT["①W"]],
+        };
+        const asked = [];
+        const lc = C.legCandidates({ start: { name: "③W", at: PT["③W"] }, names: NM, points: PT, sidewalk: CFG.GANGSEO_SIDEWALK_W,
+          raw: (v) => { asked.push(v); return RAW[v] || null; }, stats: null, speedMps: 1 });
+        const cv = (v) => lc.cands.find((c) => c.via === v);
+        check("골목길 후보: 시작점보다 북쪽 서쪽 인도 점(①W·②W) 각각 + (가), 북 → 남 순서로 목표마다 한 번",
+          J(asked) === J(["①W", "②W", "③W"]) && J(lc.cands.map((c) => c.via)) === J(["①W", "②W", "③W"]), J(asked));
+        check("골목길 후보: (가)가 시작점을 남쪽에서 지나쳐 되돌아오면 그 거리(약 140m)를 거리·시간에 그대로 더함 → ②W 거쳐 가는 후보가 이김",
+          cv("③W").overshootM > 120 && cv("③W").overshootM < 160 && cv("②W").overshootM === 0 &&
+          cv("③W").distM >= Math.round(C.lineLengthM(lc.lines["③W"])) + cv("③W").overshootM - 1 &&
+          lc.chosen === "②W" && cv("②W").totalSec < cv("③W").totalSec && cv("②W").totalSec < cv("①W").totalSec, J(lc.cands));
+        const rA = C.resolveRoutes(CFG).find((r) => r.id === "A");
+        check("골목길 후보: (나) 선 = 집 → ②W → 서쪽 인도 따라 ③W, 고른 선(골목길 + 경로 A)은 10m 넘게 되돌아가지 않음",
+          J(lc.lines["②W"][lc.lines["②W"].length - 1]) === J(PT["③W"]) && lc.lines["②W"].some((q) => Math.abs(q[0] - PT["②W"][0]) < 1e-7) &&
+          C.backtrackM(lc.lines[lc.chosen].concat(rA.path)) <= 10, C.backtrackM(lc.lines[lc.chosen].concat(rA.path)));
+        check("골목길 후보: OSRM 실패한 목표는 '받지 못함' 후보, 시작점이 서쪽 인도 점이 아니면 (가)만",
+          C.legCandidates({ start: { name: "③W", at: PT["③W"] }, names: NM, points: PT, sidewalk: CFG.GANGSEO_SIDEWALK_W,
+            raw: (v) => (v === "①W" ? null : RAW[v]), speedMps: 1 }).cands[0].failed === true &&
+          C.legCandidates({ start: { name: "X", at: PT["③W"] }, names: NM, points: PT, sidewalk: CFG.GANGSEO_SIDEWALK_W,
+            raw: () => RAW["③W"], speedMps: 1 }).cands.length === 1);
+        // 옆길(④ 서쪽 옆길) 가운데선으로 와서 ④NW 보다 11m 남쪽에서 강서로 인도에 닿음 → 지나침은 세되, 선은 모서리로 바로 (갈고리 없음)
+        const yS = PT["④NW"][0] - 0.0001;
+        const ci = C.cleanLegInfo([[yS, 126.8320], [yS, 126.8355], [yS, 126.83600], [yS, 126.8363], [PT["④NW"][0], 126.8363], PT["④NW"]],
+          PT["④NW"], CFG.GANGSEO_SIDEWALK_W);
+        const rC = C.resolveRoutes(CFG).find((r) => r.id === "C");
+        check("골목길 정리: 옆길 입구(12m 이하)에서 시작점을 지나친 것은 overshootM 으로 알리고, 선은 끝 20m 를 버리고 바로 시작점으로 → 경로 C 와 이어도 되돌아감 10m 이하",
+          ci.overshootM > 9 && ci.overshootM <= 12 && J(ci.line[ci.line.length - 1]) === J(PT["④NW"]) &&
+          !ci.line.some((q) => Math.abs(q[0] - yS) < 1e-9 && q[1] > 126.8359) && C.backtrackM(ci.line.concat(rC.path)) <= 10,
+          J(ci) + " back=" + C.backtrackM(ci.line.concat(rC.path)));
         const RA = C.resolveRoutes(CFG).find((r) => r.id === "A"), RB = C.resolveRoutes(CFG).find((r) => r.id === "B-1");
         const dA = C.configLegDiff(RA, 640, X), dA2 = C.configLegDiff(RA, 800, X), dB = C.configLegDiff(RB, 640, X);
         const RB3 = Object.assign({}, RB, { path: [CFG.POINTS["③W"]].concat(RB.path) });
@@ -888,8 +929,8 @@
         !/maybePoll[\s\S]{0,40}fetchHomeLegs/.test(a));
       check("골목길: 앱을 열 때 조용히 받기(시작점이 바뀌었거나 없으면 바로, 실패만 있으면 하루 3번), '다시 받기' 버튼 없음, 그릴 때 정리",
         /retryHomeLegsOnOpen\(\);/.test(a) && /legsRetryAllowed\(rec, today, LEG_RETRY_PER_DAY\)/.test(a) &&
-        /if \(todo\.every\(\(t\) => t\.why === "failed"\)\) \{/.test(a) && /store\.legs\[st\.name\] = \{ at: \[st\.at\[0\], st\.at\[1\]\], line: chosen === "b" \? lineB : chosen === "a" \? lineA : null,/.test(a) &&
-        /const chosen = C\.chooseLeg\(a, b\);/.test(a) && /requireCmp: true/.test(a) &&
+        /if \(todo\.every\(\(t\) => t\.why === "failed"\)\) \{/.test(a) && /store\.legs\[st\.name\] = \{ at: \[st\.at\[0\], st\.at\[1\]\], line: res\.chosen \? res\.lines\[res\.chosen\] : null,/.test(a) &&
+        /const res = C\.legCandidates\(\{ start: st, names,/.test(a) && /requireCmp: true/.test(a) && !/nearestNamed\(home/.test(a) &&
         !/btn-legs-refetch/.test(a + h) && /C\.cleanLeg\(e\.line, start, CFG\.GANGSEO_SIDEWALK_W\)/.test(a));
       check("지도만 크게 보기: 경로 카드 화면에서만(안내 모드 끔), 빈 곳 click 만(두 번 누름·움직임 취소), 선·알약은 지도로 안 넘김",
         /if \(S\.phase !== "results" \|\| \$\("screen-main"\)\.hidden\) return;/.test(a) && /map\.on\("dblclick zoomstart movestart"/.test(a) &&

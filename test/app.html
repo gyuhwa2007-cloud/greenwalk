@@ -66,7 +66,7 @@
     // 집 → 시작점 골목길: 이미 받아 둔 상태 (그래서 앱을 열어도 길찾기 서버를 부르지 않아야 함)
     const GC = window.GreenWalkCalc, GCFG = window.GREENWALK_CONFIG;
     const STARTS = [...new Map(GCFG.routes.map((r) => [r.pathNames[0], { name: r.pathNames[0], at: r.path[0] }])).values()];
-    const CMP = { via: "①W", a: { distM: 700, walkSec: 560, waitSec: 0, totalSec: 560 }, b: null, chosen: "a", calcAt: Date.now(), speedMps: 1.25, speedSaved: true };
+    const CMP = { cands: [{ via: "①W", distM: 700, walkSec: 560, waitSec: 0, totalSec: 560, overshootM: 0 }], chosen: "①W", calcAt: Date.now(), speedMps: 1.25, speedSaved: true };
     const legOf = (st) => ({ at: [st.at[0], st.at[1]], line: [[HOME.lat, HOME.lon], [(HOME.lat + st.at[0]) / 2 + 0.0004, (HOME.lon + st.at[1]) / 2], [st.at[0], st.at[1]]], cmp: CMP });
     localStorage.setItem("greenwalk.homeLegs", JSON.stringify({ home: HOME, legs: Object.fromEntries(STARTS.map((st) => [st.name, legOf(st)])) }));
 
@@ -233,7 +233,7 @@
           const pts = l.leg.getLatLngs().concat(body.getLatLngs()).map((ll) => [ll.lat, ll.lng]);
           return { id, n: pts.length, back: C.backtrackM(pts) };
         });
-        check("지도 선: 모든 경로(골목길 + 경로 선)가 30m 넘게 되돌아가지 않음", drawn.length === 6 && drawn.every((d) => d.n > 3 && d.back <= 30),
+        check("지도 선: 모든 경로(고른 골목길 + 경로 선)가 10m 넘게 되돌아가지 않음", drawn.length === 6 && drawn.every((d) => d.n > 3 && d.back <= 10),
           drawn.map((d) => d.id + ":" + d.back + "m/" + d.n).join(" "));
         const startName = Object.fromEntries(F.GreenWalkApp.ROUTES.map((r) => [r.id, r.pathNames[0]]));
         check("지도 선: 경로별 출발점 A=③W, B-1=④북W, B-2·C=④NW, D=②W, E=①W (골목길이 여기서 끝남)",
@@ -481,23 +481,28 @@
 
       // ════ 7-1. 집 저장 → 골목길 바로 한 번 (시작점마다 1회, 좌표만, 안내 없이) ════
       const nh = JSON.parse(saved);
-      /** 집 저장 때 부르는 순서: 시작점마다 (가) 시작점, (나) 가장 가까운 서쪽 인도 점 — 같은 점은 한 번만 */
-      const targetsFor = (h) => {
-        const via = GC.nearestNamed(h, GCFG.SIDEWALK_W_NAMES, GCFG.POINTS), seq = [];
-        for (const st of STARTS) for (const n of [st.name, via]) if (n && !seq.includes(n)) seq.push(n);
-        return { via, seq };
+      /** 시작점마다 후보 목표 점: 시작점보다 북쪽 서쪽 인도 점들 + 시작점 (북 → 남) */
+      const viasOf = (name) => { const NM = GCFG.SIDEWALK_W_NAMES, k = NM.indexOf(name); return (k < 0 ? [] : NM.slice(0, k)).concat([name]); };
+      /** 집 저장 때 부르는 순서: 시작점마다 후보 목표 점들 — 같은 점은 한 번만 (최대 SIDEWALK_W 점 수) */
+      const targetsFor = () => {
+        const seq = [];
+        for (const st of STARTS) for (const n of viasOf(st.name)) if (!seq.includes(n)) seq.push(n);
+        return { seq };
       };
       const T1 = targetsFor(nh), NS = T1.seq.length;
       await until(() => routing().length === NS, 8000);
       await sleep(600);
-      check(`골목길: 집 저장 때 (가) 시작점·(나) 가장 가까운 인도 점(${T1.via})을 한 번씩 (${NS}회), 주소는 집·점 좌표만`, routing().length === NS &&
+      check(`골목길: 집 저장 때 시작점마다 후보 목표 점(시작점 + 그보다 북쪽 서쪽 인도 점)을 한 번씩 (${NS}회, 8번 이하), 주소는 집·점 좌표만`, routing().length === NS && NS <= 8 &&
         routing().every((r, i) => r.url === GC.osrmFootUrl(nh, GCFG.POINTS[T1.seq[i]]) && r.headers === "" && r.body === ""),
         routing().map((r) => r.url).join(" "));
       const st1 = JSON.parse(F.localStorage.getItem("greenwalk.homeLegs"));
       check("골목길: 받은 선은 localStorage 에 저장 (새 집 기준), 사용자 안내 없음", GC.sameHome(st1.home, nh) &&
         Object.keys(st1.legs).sort().join() === STARTS.map((x) => x.name).sort().join() &&
         Object.values(st1.legs).every((x) => Array.isArray(x.at) && Array.isArray(x.line) && x.line.length >= 3 &&
-          x.cmp && x.cmp.via === T1.via && Number.isFinite(x.cmp.a.totalSec) && ["a", "b"].includes(x.cmp.chosen)) && !/골목길/.test($("home-msg").textContent));
+          x.cmp && Array.isArray(x.cmp.cands) && x.cmp.cands.every((c) => Number.isFinite(c.totalSec) && Number.isFinite(c.overshootM)) &&
+          x.cmp.cands.some((c) => c.via === x.cmp.chosen)) &&
+          Object.entries(st1.legs).every(([k, x]) => JSON.stringify(x.cmp.cands.map((c) => c.via)) === JSON.stringify(viasOf(k))) &&
+          !/골목길/.test($("home-msg").textContent));
       {
         // 설정 → 정보 → 골목길 비교: 시작점마다 (가)·(나) 거리·걷기·대기·합계 표 + 고른 길 + config 첫 구간과 차이
         $("btn-ss-close").click();
@@ -507,10 +512,14 @@
         const tx = $("legs-detail").textContent;
         const nStart = new Set(STARTS.map((x) => x.name)).size;
         const xA = st1.legs[STARTS[0].name];
-        check("골목길 비교 시트: 시작점마다 표(거리·걷기·대기·합계), (가)·(나), 고른 길, config 첫 구간 비교, 집 좌표는 안 보임",
+        const pickA = xA.cmp.cands.find((c) => c.via === xA.cmp.chosen);
+        const nRows = Object.values(st1.legs).reduce((n, x) => n + x.cmp.cands.length, 0);
+        check("골목길 비교 시트: 시작점마다 후보 전부 표(거리·걷기·대기·합계), (가) 집 → 시작점·(나) 북쪽 인도 점마다, 고른 길, config 첫 구간 비교, 집 좌표는 안 보임",
           !$("set-sheet").hidden && D.querySelectorAll("#legs-detail table.legs-table").length === nStart &&
-          /\(가\) 집 → 시작점/.test(tx) && /\(나\) .W 거쳐 인도 따라/.test(tx) && /합계/.test(tx) && /고른 길: \((가|나)\)/.test(tx) &&
-          /경로 A config 첫 구간 605 m · 골목길 기준 \d+ m/.test(tx) && tx.includes(`${xA.cmp[xA.cmp.chosen].distM} m`) &&
+          D.querySelectorAll("#legs-detail table.legs-table tbody tr").length === nRows &&
+          /\(가\) 집 → ③W/.test(tx) && /\(나\) ①W 거쳐 인도 따라/.test(tx) && /\(나\) ②W 거쳐 인도 따라/.test(tx) && /합계/.test(tx) &&
+          /고른 길: \((가|나)\)/.test(tx) &&
+          /경로 A config 첫 구간 605 m · 골목길 기준 \d+ m/.test(tx) && tx.includes(`${pickA.distM} m`) &&
           !tx.includes(String(nh.lat).slice(0, 7)) && /^\d곳 비교$/.test($("v-legs").textContent) &&
           D.querySelectorAll("#legs-detail tr.on").length === nStart, tx.slice(0, 300));
         $("btn-ss-close").click();
@@ -522,7 +531,7 @@
       T.setPos(nh.lat + 0.001, nh.lon, 8);
       D.querySelector('[data-open="home"]').click();
       $("btn-home-gps").click();
-      const T2 = targetsFor({ lat: nh.lat + 0.001, lon: nh.lon }), NS2 = NS + T2.seq.length;
+      const T2 = targetsFor(), NS2 = NS + T2.seq.length;
       await until(() => routing().length === NS2, 8000);
       await sleep(300);
       const nh2 = JSON.parse(F.localStorage.getItem("greenwalk.home"));
@@ -552,9 +561,10 @@
         await until(() => routing().length > n0, 4000);
         await sleep(500);
         const st5 = JSON.parse(F.localStorage.getItem("greenwalk.homeLegs"));
-        const viaMv = GC.nearestNamed(nh2, GCFG.SIDEWALK_W_NAMES, GCFG.POINTS), nMv = viaMv === mv.name ? 1 : 2;
-        check("골목길: 시작점 좌표가 바뀌면 하루 3번 제한과 상관없이 그 시작점만 바로 다시 받음 ((가)·(나))", routing().length === n0 + nMv &&
-          routing()[n0].url === GC.osrmFootUrl(nh2, mv.at) && GC.sameStart(st5.legs[mv.name].at, mv.at) && !!st5.legs[mv.name].line,
+        const vMv = viasOf(mv.name), nMv = vMv.length;
+        check("골목길: 시작점 좌표가 바뀌면 하루 3번 제한과 상관없이 그 시작점만 바로 다시 받음 (후보 목표 점마다 한 번)", routing().length === n0 + nMv &&
+          routing().slice(n0).every((r, i) => r.url === GC.osrmFootUrl(nh2, vMv[i] === mv.name ? mv.at : GCFG.POINTS[vMv[i]])) &&
+          GC.sameStart(st5.legs[mv.name].at, mv.at) && !!st5.legs[mv.name].line,
           (routing().length - n0) + " / " + JSON.stringify(st5.legs[mv.name] && st5.legs[mv.name].at));
         // 실패한 것만 남았을 때는 하루 3번 제한을 지킴
         okLegs.legs[mv.name] = { at: [mv.at[0], mv.at[1]], line: null, cmp: CMP };
